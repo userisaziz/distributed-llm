@@ -14,9 +14,34 @@ try{const s=performance.now(),r=await fetch("/api/chat",{method:"POST",body:t});
 for(;;){const{done,value}=await rd.read();if(done)break;out.textContent+=dec.decode(value,{stream:true});log.scrollTop=log.scrollHeight}
 out.textContent+="\\n("+Math.round(performance.now()-s)+" ms)"}catch(x){out.textContent="Error: "+x.message}b.disabled=false}
 </script></body></html>`;
+
+const BENCH_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFM Staging Benchmark</title><style>
+body{font:16px system-ui;max-width:760px;margin:32px auto;padding:0 16px}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#2563eb;color:white;font:inherit}button:disabled{opacity:.5}pre{white-space:pre-wrap;background:#8882;padding:14px;border-radius:10px;min-height:180px}
+</style></head><body><h2>LFM staging benchmark</h2><p>Runs exact input-context lengths (including the chat template) with an 8-token output cap. Run once cold, then again warm.</p><div><button data-n="17">17 tokens</button><button data-n="128">128 tokens</button><button data-n="498">498 tokens</button><button id="all">Run all</button></div><pre id="out">Ready.</pre><script>
+const out=document.querySelector("#out"),buttons=[...document.querySelectorAll("button")];
+async function run(n){buttons.forEach(b=>b.disabled=true);out.textContent+="\\n\\n"+n+" input tokens: ";
+try{const start=performance.now(),r=await fetch("/api/benchmark",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n})});if(!r.ok)throw new Error("HTTP "+r.status);const reader=r.body.getReader(),dec=new TextDecoder();let first=null,body="";
+for(;;){const x=await reader.read();if(x.done)break;if(first===null)first=performance.now();body+=dec.decode(x.value,{stream:true});}
+const end=performance.now(),m=body.match(/\\[(\\d+) tokens(?:, ([\\d.]+) tok\\/s)?\\]/);out.textContent+=JSON.stringify({ttft_ms:first===null?null:+(first-start).toFixed(1),total_ms:+(end-start).toFixed(1),generated_tokens:m?+m[1]:null,decode_tokens_per_sec:m&&m[2]?+m[2]:null,output:body.slice(0,180)},null,2);
+}catch(e){out.textContent+="ERROR "+e.message;}buttons.forEach(b=>b.disabled=false);}
+buttons.filter(b=>b.dataset.n).forEach(b=>b.onclick=()=>run(+b.dataset.n));
+document.querySelector("#all").onclick=async()=>{for(const n of [17,128,498])await run(n)};
+</script></body></html>`;
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/api/benchmark" && request.method === "POST") {
+      if (new URL(request.url).hostname !== "lfmchat-staging.azizadnan370.workers.dev") return new Response("staging only", { status: 404 });
+      let body;
+      try { body = await request.json(); } catch { return new Response("invalid JSON", { status: 400 }); }
+      const tokens = Number(body.tokens);
+      if (![17, 128, 498].includes(tokens)) return new Response("tokens must be 17, 128, or 498", { status: 400 });
+      const ids = await env.TOK.get(env.TOK.idFromName("t"), { locationHint: "weur" }).benchmarkPrompt(tokens);
+      const a = env.A.get(env.A.idFromName("lfm-a-weur"), { locationHint: "weur" });
+      return a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8 }) });
+    }
+    if (pathname === "/benchmark") return new Response(BENCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (pathname === "/api/chat" && request.method === "POST") {
       const msg = (await request.text()).slice(0, 500);
       const ids = await env.TOK.get(env.TOK.idFromName("t"), { locationHint: "weur" }).prompt(msg);
@@ -77,6 +102,16 @@ export class Tokenizer extends DurableObject {
     await this.load();
     const id = (s) => this.ids.get(s);
     return [id("<|startoftext|>"), id("<|im_start|>"), ...this.encode("user\n" + msg), id("<|im_end|>"), ...this.encode("\n"), id("<|im_start|>"), ...this.encode("assistant\n")];
+  }
+  async benchmarkPrompt(target) {
+    await this.load();
+    const ids = await this.prompt("");
+    if (target < ids.length) throw new Error("benchmark target shorter than chat template");
+    let pad = this.ids.get("a");
+    if (pad === undefined) pad = this.tokens.findIndex((t) => /^[A-Za-z]$/.test(t));
+    if (pad < 0 || pad === undefined) throw new Error("no safe single-character benchmark token found");
+    while (ids.length < target) ids.push(pad);
+    return ids;
   }
   async report(msg) {
     try {
