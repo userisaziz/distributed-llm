@@ -1,79 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import kernel from "./m.wasm";
 import kernel2 from "./n.wasm";
-const URL_ = "https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/main/LFM2.5-230M-QAD-Q4_0.gguf";
-async function range(a, b) {
-  const r = await fetch(URL_, { headers: { Range: "bytes=" + a + "-" + b } });
-  if (r.status !== 206) throw new Error("download status " + r.status);
-  return r;
-}
-function parse(buf, wantTokens) {
-  const v = new DataView(buf), td = new TextDecoder();
-  let p = 0, align = 32, tokens = null;
-  const u32 = () => { const x = v.getUint32(p, true); p += 4; return x; };
-  const u64 = () => { const x = Number(v.getBigUint64(p, true)); p += 8; return x; };
-  const str = () => { const n = u64(); const s = td.decode(new Uint8Array(buf, p, n)); p += n; return s; };
-  const size = { 0:1, 1:1, 2:2, 3:2, 4:4, 5:4, 6:4, 7:1, 10:8, 11:8, 12:8 };
-  const skip = (t) => {
-    if (t === 8) { const n = u64(); p += n; }
-    else if (t === 9) { const it = u32(), n = u64(); if (it === 8) { for (let i = 0; i < n; i++) skip(8); } else p += size[it] * n; }
-    else p += size[t];
-  };
-  u32(); u32(); const nt = u64(), nk = u64();
-  for (let i = 0; i < nk; i++) {
-    const k = str(), t = u32();
-    if (k === "general.alignment") align = v.getUint32(p, true);
-    if (wantTokens && k === "tokenizer.ggml.tokens") { u32(); const n = u64(); tokens = Array.from({ length: n }, str); }
-    else skip(t);
-  }
-  const tensors = [];
-  for (let i = 0; i < nt; i++) {
-    const name = str(), nd = u32(), dims = [];
-    for (let d = 0; d < nd; d++) dims.push(u64());
-    const type = u32(), offset = u64();
-    tensors.push({ name, dims, type, offset });
-  }
-  return { tensors, tokens, dataStart: Math.ceil(p / align) * align };
-}
-const f16 = (h) => { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023; return e ? s * 2 ** (e - 15) * (1 + m / 1024) : s * m * 2 ** -24; };
-const fb = new Float32Array(1), ub = new Uint32Array(fb.buffer);
-const half = (x) => { fb[0] = x; const u = ub[0], e = ((u >>> 23) & 255) - 112; return e <= 0 ? 0 : ((u >>> 16) & 0x8000) | (e << 10) | ((u >>> 13) & 1023); };
-async function embedToQ4(res, u, dst, blocks) {
-  const reader = res.body.getReader();
-  const blk = new Uint8Array(210), y = new Float32Array(256);
-  let fill = 0, done6 = 0, o = dst;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    let i = 0;
-    while (i < value.length) {
-      const n = Math.min(210 - fill, value.length - i);
-      blk.set(value.subarray(i, i + n), fill); fill += n; i += n;
-      if (fill < 210) continue;
-      fill = 0; done6++;
-      const d = f16(blk[208] | (blk[209] << 8));
-      for (let h = 0; h < 2; h++) for (let l = 0; l < 32; l++) {
-        const a = blk[h * 64 + l], b = blk[h * 64 + 32 + l], hi = blk[128 + h * 32 + l], s = 192 + h * 8 + (l >> 4), at = h * 128 + l;
-        const sc = (j) => (blk[s + j] << 24) >> 24;
-        y[at] = d * sc(0) * (((a & 15) | ((hi & 3) << 4)) - 32);
-        y[at + 32] = d * sc(2) * (((b & 15) | (((hi >> 2) & 3) << 4)) - 32);
-        y[at + 64] = d * sc(4) * (((a >> 4) | (((hi >> 4) & 3) << 4)) - 32);
-        y[at + 96] = d * sc(6) * (((b >> 4) | (((hi >> 6) & 3) << 4)) - 32);
-      }
-      for (let k = 0; k < 256; k += 32, o += 18) {
-        let max = 0;
-        for (let j = 0; j < 32; j++) if (Math.abs(y[k + j]) > Math.abs(max)) max = y[k + j];
-        const hd = half(max / -8), dq = f16(hd), inv = dq ? 1 / dq : 0;
-        u[o] = hd & 255; u[o + 1] = hd >> 8;
-        for (let j = 0; j < 16; j++) {
-          const lo = Math.min(15, Math.trunc(y[k + j] * inv + 8.5)), up = Math.min(15, Math.trunc(y[k + 16 + j] * inv + 8.5));
-          u[o + 2 + j] = lo | (up << 4);
-        }
-      }
-    }
-  }
-  if (done6 !== blocks) throw new Error("short embedding download");
-}
 function rms(x, w) {
   let s = 0;
   for (let i = 0; i < x.length; i++) s += x[i] * x[i];
@@ -103,6 +30,8 @@ export class Shard extends DurableObject {
     if (manifest.schema !== 1 || manifest.model !== "LFM2.5-230M-QAD-Q4_0") throw new Error("unsupported prepared weights manifest");
     const shard = manifest.shards[A ? "a" : "b"];
     if (!shard || !Array.isArray(shard.groups)) throw new Error("prepared shard manifest missing");
+    const stored = await this.env.WEIGHTS.head(shard.key);
+    if (!stored || stored.size !== shard.size) throw new Error("prepared shard size mismatch");
     const e = new WebAssembly.Instance(kernel).exports;
     const base = e.memory.buffer.byteLength;
     let top = base;
