@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { createLocalGateway } from "../local/server.mjs";
 
 async function listen(server) {
+  if (!server.listening) server.listen(0, "127.0.0.1");
   if (!server.address()) await once(server, "listening");
   return server.address().port;
 }
