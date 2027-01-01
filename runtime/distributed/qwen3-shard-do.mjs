@@ -4,7 +4,7 @@ import { Qwen3ShardExecutor } from "./qwen3-executor.mjs";
 import { projectVocabularyChunk } from "./qwen3-output.mjs";
 
 export class Qwen3LayerShardDO {
-  constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;}
+  constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;this.outputChunkCache=new Map();}
   pruneSessions(now=Date.now()){
     const configured=Number(this.env.SESSION_TTL_MS||120000);
     const ttl=Number.isFinite(configured)&&configured>=1000?configured:120000;
@@ -41,15 +41,26 @@ export class Qwen3LayerShardDO {
       if(inputBytes.byteLength!==this.manifest.hiddenSize*4)return Response.json({error:"output projection hidden-state width mismatch"},{status:400});
       const inputView=new DataView(inputBytes.buffer,inputBytes.byteOffset,inputBytes.byteLength),hidden=new Float32Array(this.manifest.hiddenSize);
       for(let i=0;i<hidden.length;i++){hidden[i]=inputView.getFloat32(i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"output projection hidden state contains a non-finite value"},{status:400});}
-      const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
-      const object=await this.env.WEIGHTS.get(chunk.objectKey,options);
-      if(!object)return Response.json({error:"missing output-head chunk "+chunk.objectKey},{status:404});
-      const weights=new Uint8Array(await object.arrayBuffer());
-      if(weights.byteLength!==chunk.byteLength)return Response.json({error:"output-head chunk byte length mismatch"},{status:500});
+      let weights=this.outputChunkCache.get(chunkIndex),cacheStatus=weights?"hit":"miss";
+      if(!weights){
+        const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
+        const object=await this.env.WEIGHTS.get(chunk.objectKey,options);
+        if(!object)return Response.json({error:"missing output-head chunk "+chunk.objectKey},{status:404});
+        weights=new Uint8Array(await object.arrayBuffer());
+        if(weights.byteLength!==chunk.byteLength)return Response.json({error:"output-head chunk byte length mismatch"},{status:500});
+        // Keep at most one output chunk per shard DO and reserve 32 MiB for
+        // transient inference buffers under the 128 MiB DO memory ceiling.
+        const cacheBudget=Math.max(0,96*1024*1024-Number(this.loaded?.weightBytes||0));
+        if(weights.byteLength<=cacheBudget&&weights.byteLength<=32*1024*1024){
+          this.outputChunkCache.clear();
+          this.outputChunkCache.set(chunkIndex,weights);
+          cacheStatus="stored";
+        }else cacheStatus="bypass-memory-budget";
+      }
       const logits=projectVocabularyChunk({bytes:weights,dtype:chunk.dtype,hidden,hiddenSize:this.manifest.hiddenSize,rowCount:chunk.rowCount});
       const result=new Uint8Array(logits.length*4),resultView=new DataView(result.buffer);
       for(let i=0;i<logits.length;i++)resultView.setFloat32(i*4,logits[i],true);
-      return new Response(result,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-output-chunk":String(chunkIndex)}});
+      return new Response(result,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-output-chunk":String(chunkIndex),"x-output-weight-cache":cacheStatus}});
     }
     if(request.method==="POST"&&url.pathname==="/v1/session/close"){
       this.pruneSessions();
