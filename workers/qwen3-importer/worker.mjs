@@ -14,12 +14,26 @@ function shard(env,id){return env.SHARDS.get(env.SHARDS.idFromName("Qwen/Qwen3-4
 async function callShard(env,id,url,init){
   let attempt=0;
   while(true){
-    try{return await shard(env,id).fetch(url,init);}
-    catch(error){
+    try{
+      const response=await shard(env,id).fetch(url,init);
+      // Cloudflare may surface an in-flight DO code-update reset as an HTTP
+      // 5xx response instead of rejecting the stub fetch promise.
+      if(response.status>=500){
+        const detail=await response.clone().text().catch(()=>"");
+        const reset=/Durable Object reset because its code was updated/i.test(detail);
+        if(reset&&!init.signal?.aborted&&attempt<3){
+          const delay=150*(2**attempt)+Math.floor(Math.random()*150);
+          attempt++;
+          await new Promise(resolve=>setTimeout(resolve,delay));
+          continue;
+        }
+      }
+      return response;
+    }catch(error){
       if(init.signal?.aborted||error?.overloaded)throw error;
       const retryable=error?.retryable===true||error?.isDurableObjectReset===true||/Durable Object reset because its code was updated/i.test(error?.message||"");
-      if(!retryable||attempt>=2)throw error;
-      const delay=100*(2**attempt)+Math.floor(Math.random()*100);
+      if(!retryable||attempt>=3)throw error;
+      const delay=150*(2**attempt)+Math.floor(Math.random()*150);
       attempt++;
       await new Promise(resolve=>setTimeout(resolve,delay));
     }
