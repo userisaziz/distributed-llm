@@ -1,0 +1,7 @@
+{
+  "schemaVersion":1,"modelId":"Qwen3-4B-Q4_K_M","architecture":"qwen3","format":"gguf","quantization":"Q4_K_M",
+  "tokenizer":{"format":"qwen-bpe","artifact":"tokenizer.json","chatTemplate":"qwen3"},
+  "dimensions":{"layers":36,"hiddenSize":2560,"attentionHeads":32,"kvHeads":8,"headDim":128,"intermediateSize":9728,"vocabSize":151936},
+  "contextLength":32768,"tensors":[],"shards":[{"id":0,"weightBytes":2600000000,"artifact":"qwen3-4b-q4km/shard-00.gguf"}],
+  "capabilities":["streaming","batch-prefill","gqa"]
+}
