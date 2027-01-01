@@ -25,3 +25,5 @@ test("pruneSessions keeps active sessions and defaults to a two-minute TTL", () 
   assert.equal(shard.pruneSessions(120000), 0);
   assert.equal(shard.sessions.size, 1);
 });
+
+// Keep this fix on a CI-enabled feature branch.
