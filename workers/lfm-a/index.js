@@ -138,7 +138,13 @@ export class Shard extends DurableObject {
   async run(h, pos) {
     await this.load();
     if (pos === 0) this.reset();
-    return this.layers(h, pos);
+    if (this.env.DEBUG_STATE_LOGS === "enabled") {
+      this.instanceId ||= crypto.randomUUID();
+      console.log("B_RUN_STATE", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    }
+    const out = this.layers(h, pos);
+    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_RUN_DONE", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    return out;
   }
   embed(id) {
     const h = new Float32Array(1024), dv = new DataView(this.e.memory.buffer);
@@ -151,8 +157,13 @@ export class Shard extends DurableObject {
   async prefillBuf(buf, n, first) {
     await this.load();
     if (first === 0) this.reset();
+    if (this.env.DEBUG_STATE_LOGS === "enabled") {
+      this.instanceId ||= crypto.randomUUID();
+      console.log("B_PREFILL_START", { instanceId: this.instanceId, first, n });
+    }
     let h = null;
     for (let i = 0; i < n; i++) h = this.layers(new Float32Array(buf, i * 4096, 1024), first + i);
+    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_PREFILL_DONE", { instanceId: this.instanceId, first, n, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     return h.slice();
   }
   async promptBatch(ids, region = "weur", session = null) {
