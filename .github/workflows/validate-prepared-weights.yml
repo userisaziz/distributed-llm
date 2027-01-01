@@ -12,6 +12,7 @@ on:
       - "scripts/test-half.mjs"
       - "scripts/deploy.sh"
       - "workers/lfmchat/index.js"
+      - "workers/*-staging/settings.json"
   workflow_dispatch:
 
 permissions:
@@ -35,7 +36,7 @@ jobs:
           node scripts/test-half.mjs
           node --input-type=module --check < workers/lfm-a/index.js
           node --input-type=module --check < workers/lfmchat/index.js
-          node -e 'for (const f of ["workers/lfm-a/settings.json","workers/lfm-b/settings.json","workers/lfmchat/settings.json"]) JSON.parse(require("fs").readFileSync(f,"utf8"))'
+          node -e 'for (const f of ["workers/lfm-a/settings.json","workers/lfm-b/settings.json","workers/lfmchat/settings.json","workers/lfm-a-staging/settings.json","workers/lfm-b-staging/settings.json","workers/lfmchat-staging/settings.json"]) JSON.parse(require("fs").readFileSync(f,"utf8"))'
       - name: Build prepared weights from source GGUF
         run: node scripts/prepare-weights.mjs
       - name: Validate artifact layout and checksums
