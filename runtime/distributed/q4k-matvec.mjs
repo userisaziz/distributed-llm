@@ -17,16 +17,29 @@ export function decodeQ4KBlock(bytes,offset=0){
   }
   return out;
 }
-/** Matrix-vector product for GGUF Q4_K [input, output] tensors (GGML ne[0], ne[1]). */
+/**
+ * Fused Q4_K matrix-vector product. Decodes packed nibbles directly into the
+ * dot product, avoiding one 256-float allocation per quantization block.
+ * Matrix layout is GGML [input, output], row-major by output channel.
+ */
 export function q4kMatvec({bytes,input,outputSize,inputSize}){
   if(!(input instanceof Float32Array)||!(bytes instanceof Uint8Array))throw new TypeError("Q4_K matvec requires Uint8Array weights and Float32Array input");
   if(!Number.isSafeInteger(inputSize)||!Number.isSafeInteger(outputSize)||input.length!==inputSize||inputSize%256!==0||bytes.length!==outputSize*(inputSize/256)*144)throw new RangeError("Q4_K matrix dimensions or byte length mismatch");
-  const out=new Float32Array(outputSize),blocksPerRow=inputSize/256;
+  const out=new Float32Array(outputSize),blocksPerRow=inputSize/256,view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   for(let row=0;row<outputSize;row++){
     let sum=0,base=row*blocksPerRow*144;
-    for(let b=0;b<blocksPerRow;b++){
-      const w=decodeQ4KBlock(bytes,base+b*144),x=b*256;
-      for(let j=0;j<256;j++)sum+=w[j]*input[x+j];
+    for(let bi=0;bi<blocksPerRow;bi++){
+      const off=base+bi*144,d=halfToFloat(view.getUint16(off,true)),dm=halfToFloat(view.getUint16(off+2,true));
+      const scales=bytes.subarray(off+4,off+16),packed=off+16,xBase=bi*256;
+      for(let g=0;g<4;g++){
+        const [s0,m0]=scaleMin(g*2,scales),[s1,m1]=scaleMin(g*2+1,scales),qBase=packed+g*32,x0=xBase+g*64;
+        const a=d*s0,b=dm*m0,c=d*s1,e=dm*m1;
+        for(let j=0;j<32;j++){
+          const q=bytes[qBase+j];
+          sum+=(a*(q&15)-b)*input[x0+j];
+          sum+=(c*(q>>>4)-e)*input[x0+j+32];
+        }
+      }
     }
     out[row]=sum;
   }
