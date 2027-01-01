@@ -13,7 +13,7 @@ const half = (x) => {
   const u = ub[0], e = ((u >>> 23) & 255) - 112;
   return e <= 0 ? 0 : ((u >>> 16) & 0x8000) | (e << 10) | ((u >>> 13) & 1023);
 };
-function originalStreamingConversion(src, dst, blocks) {
+function originalStreamingConversion(src, dst, blocks, ref) {
   const blk = new Uint8Array(210), y = new Float32Array(256);
   let o = dst;
   for (let b = 0; b < blocks; b++) {
@@ -52,8 +52,7 @@ for (let i = 0; i < source.length; i++) {
 }
 const expected = new Uint8Array(blocks * 144);
 const actual = new Uint8Array(blocks * 144);
-const ref = expected;
-originalStreamingConversion(source, 0, blocks);
+originalStreamingConversion(source, 0, blocks, expected);
 q6kToQ4(source, 0, actual, blocks);
 assert.deepEqual(actual, expected, "prepared Q6_K→Q4 conversion must byte-match original streaming conversion");
 console.log(`Q6_K→Q4 parity passed: ${blocks} blocks, ${actual.length} bytes identical`);
