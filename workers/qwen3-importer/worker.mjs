@@ -200,7 +200,9 @@ export default {
           const input=new Uint8Array(hidden.length*4),inputView=new DataView(input.buffer);
           for(let i=0;i<hidden.length;i++)inputView.setFloat32(i*4,hidden[i],true);
           const pieces=await Promise.all(chunks.map(async(chunk,index)=>{
-            const response=await shard(env,index).fetch("https://qwen3-shard/v1/output/project?chunkIndex="+index,{method:"POST",headers:{"content-type":"application/octet-stream"},body:input.slice(),signal:abortController.signal});
+            const shardId=manifest.shards[index]?.id;
+            if(!Number.isSafeInteger(shardId)||shardId<0)throw new Error("missing shard mapping for output projection chunk "+index);
+            const response=await shard(env,shardId).fetch("https://qwen3-shard/v1/output/project?chunkIndex="+index,{method:"POST",headers:{"content-type":"application/octet-stream"},body:input.slice(),signal:abortController.signal});
             if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("output projection chunk "+index+": "+(detail.error||"distributed projection failed ("+response.status+")"));}
             const bytes=new Uint8Array(await response.arrayBuffer());
             if(bytes.byteLength!==chunk.rowCount*4)throw new Error("output projection chunk "+index+" returned an invalid logits length");
