@@ -36,6 +36,34 @@ export class Qwen3LayerShardDO {
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
     this.pruneSessions();
     const binary=request.headers.get("content-type")?.includes("application/octet-stream")===true;
+    if(binary&&url.searchParams.get("batch")==="1"){
+      const bytes=new Uint8Array(await request.arrayBuffer());
+      const width=this.manifest?.hiddenSize||2560,vectorBytes=width*4;
+      if(!bytes.length||bytes.byteLength>vectorBytes*64||bytes.byteLength%vectorBytes!==0)return Response.json({error:"invalid prefill batch payload"},{status:400});
+      const body={sessionId:url.searchParams.get("sessionId"),position:Number(url.searchParams.get("position")),shardId:Number(url.searchParams.get("shardId"))};
+      if(typeof body.sessionId!=="string"||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.sessionId))return Response.json({error:"invalid sessionId"},{status:400});
+      if(!Number.isSafeInteger(body.position)||body.position<0||!Number.isSafeInteger(body.shardId)||body.shardId<0)return Response.json({error:"invalid batch position or shardId"},{status:400});
+      const shard=await this.load(body.shardId),maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength),count=bytes.byteLength/vectorBytes;
+      if(body.position+count>maxContext)return Response.json({error:"prefill batch exceeds runtime context limit"},{status:413});
+      let state=this.sessions.get(body.sessionId);
+      if(!state){
+        if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
+        const maxSessions=Number(this.env.MAX_SESSIONS||1);
+        if(this.sessions.size>=maxSessions)return Response.json({error:"shard session memory is full"},{status:429});
+        state={lastPosition:-1,createdAt:Date.now(),lastActivity:Date.now(),kv:Object.create(null)};
+      }
+      if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential prefill batch position"},{status:409});
+      const inputView=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),output=new Uint8Array(bytes.byteLength),outputView=new DataView(output.buffer);
+      for(let token=0;token<count;token++){
+        const hidden=new Float32Array(width),base=token*vectorBytes;
+        for(let i=0;i<width;i++){hidden[i]=inputView.getFloat32(base+i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"prefill batch contains a non-finite value"},{status:400});}
+        const result=this.executor.forward({shard,hidden,position:body.position+token,kv:state.kv});
+        for(let i=0;i<width;i++)outputView.setFloat32(base+i*4,result[i],true);
+        state.lastPosition=body.position+token;state.lastActivity=Date.now();
+      }
+      this.sessions.set(body.sessionId,state);
+      return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count)}});
+    }
     let body,hiddenInput;
     if(binary){
       const bytes=new Uint8Array(await request.arrayBuffer());
