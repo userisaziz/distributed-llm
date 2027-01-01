@@ -82,6 +82,25 @@ jobs:
             }
           }
 
+          // Greedy decode must be repeatable for the same exact prompt and model state.
+          const byContext = new Map();
+          for (const item of results.filter(x => x.type === 'benchmark')) {
+            const key = item.region + '/' + item.input_tokens;
+            const pair = byContext.get(key) || {};
+            pair[item.pass] = item;
+            byContext.set(key, pair);
+          }
+          const decodeFailures = [];
+          for (const [key, pair] of byContext) {
+            const normalize = value => String(value || '').replace(/\\n\\[\\d+ tokens(?:, [\\d.]+ tok\\/s)?\\]\\s*$/, '');
+            const cold = normalize(pair.cold?.output);
+            const warm = normalize(pair.warm?.output);
+            const identical = !!pair.cold && !!pair.warm && cold === warm &&
+              pair.cold.generated_tokens === pair.warm.generated_tokens;
+            console.log(JSON.stringify({ type: 'decode_repeatability', context: key, identical, cold, warm }));
+            if (!identical) decodeFailures.push({ context: key, cold, warm });
+          }
+
           // Compare the full 65,536-logit vector against the original GGUF runtime.
           for (const tokens of [17, 128, 498]) {
             for (const pass of ['cold', 'warm']) {
@@ -106,8 +125,9 @@ jobs:
             );
           });
           console.log('STAGING_RESULTS=' + JSON.stringify(results));
-          if (failures.length) {
-            console.error('Parity response missing valid metrics:', failures);
+          if (failures.length || decodeFailures.length) {
+            console.error('Parity failures:', failures);
+            console.error('Decode repeatability failures:', decodeFailures);
             process.exitCode = 1;
           }
           NODE
