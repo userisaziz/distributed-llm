@@ -1,6 +1,6 @@
 export class SessionStore {
   constructor({ storage, ttlSeconds = 3600 } = {}) {
-    if (!storage || typeof storage.get !== "function" || typeof storage.put !== "function" || typeof storage.delete !== "function") throw new TypeError("storage must implement get/put/delete");
+    if (!storage || typeof storage.get !== "function" || typeof storage.put !== "function" || typeof storage.delete !== "function" || typeof storage.createIfAbsent !== "function") throw new TypeError("storage must implement get/put/delete/createIfAbsent; createIfAbsent must be atomic");
     this.storage = storage; this.ttlSeconds = ttlSeconds;
   }
   key(sessionId) {
@@ -8,9 +8,9 @@ export class SessionStore {
     return "session:" + sessionId;
   }
   async create(sessionId, value) {
-    const key = this.key(sessionId);
-    if (await this.storage.get(key)) throw new Error("session already exists");
-    await this.storage.put(key, { ...value, createdAt: Date.now(), expiresAt: Date.now() + this.ttlSeconds * 1000 });
+    const key = this.key(sessionId), now = Date.now();
+    const record = { ...value, createdAt: now, expiresAt: now + this.ttlSeconds * 1000 };
+    if (!await this.storage.createIfAbsent(key, record)) throw new Error("session already exists");
     return key;
   }
   async get(sessionId) {
