@@ -10,13 +10,19 @@ This branch is an incremental model-runtime foundation, not yet a drop-in runtim
 - Architecture execution-plan adapters for Qwen3, Llama, Mistral, and Qwen2.
 - Session/admission abstractions, capacity planner, and load-test harness from the initial foundation.
 
-## Not yet supported as end-to-end runnable models
-- No complete tokenizer implementations or chat-template engine.
-- No complete GGUF/SafeTensors tensor streaming, tensor-name mapping, or all tensor-type decoders.
+## Executable reference milestone added
+- Qwen3 decoder now executes embeddings, Q/K/V projections, per-head Q/K RMSNorm, NeoX-style RoPE, GQA attention with per-session KV arrays, output projection, gated SiLU MLP, final norm and logits.
+- Greedy token generation and context-bound checks are implemented.
+- SafeTensors F32/F16/BF16 decoding and a loader path connect SafeTensors files to the Qwen3 reference decoder.
+- Synthetic tiny-model tests exercise prefill, incremental decode, KV isolation, generation and SafeTensors-to-logits execution.
+
+## Not yet supported as production-ready models
+- No tokenizer implementation or chat-template engine is connected to the decoder; callers must supply token IDs.
+- No streaming/sharded SafeTensors loader, GGUF-to-HF tensor-name mapping, or full GGUF quantized tensor decoding. The SafeTensors loader currently materializes selected files in memory.
 - Q4_K decoder still needs non-zero parity fixtures against an independently trusted GGML implementation; a zero-block test alone is not sufficient validation.
 - No full transformer execution engine that wires model tensors through every layer.
 - No optimized SIMD/WASM/GPU backend for the new reference kernels.
-- No end-to-end logits/token parity for Qwen3/Llama/Mistral/Qwen2.
+- No parity against Hugging Face/llama.cpp logits for a real Qwen3 checkpoint. Synthetic tests prove internal execution only.
 - Admission/session services and continuous batching are not yet connected to a deployed inference gateway.
 - No real multi-user staging capacity benchmark has been run for this generic runtime.
 
