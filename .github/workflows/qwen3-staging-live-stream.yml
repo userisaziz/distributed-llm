@@ -1,7 +1,5 @@
 name: Qwen3 staging live stream
 on:
-  push:
-    branches: ["perf/**"]
   pull_request:
     branches: [main]
 concurrency:
