@@ -250,7 +250,7 @@ export default {
         const stream=new ReadableStream({
           start(controller){
             const emit=value=>controller.enqueue(encoder.encode("data: "+JSON.stringify(value)+"\n\n"));
-            heartbeat=setInterval(()=>{try{controller.enqueue(encoder.encode(": keep-alive\n\n"));}catch{}},10000);
+            heartbeat=setInterval(()=>{try{emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[],ping:true});}catch{}},2500);
             (async()=>{
               emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{role:"assistant"},finish_reason:null}]});
               let tokens=0;
