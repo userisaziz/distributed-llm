@@ -35,10 +35,25 @@ export function projectVocabularyChunk({bytes,dtype,hidden,hiddenSize,rowCount})
 export async function projectVocabulary({bucket,chunks,hidden,hiddenSize,vocabSize}){
   const logits=new Float32Array(vocabSize);
   for(const chunk of chunks){
-    const obj=await bucket.get(chunk.objectKey);if(!obj)throw new Error("missing output-head chunk "+chunk.objectKey);
+    const obj=await bucket.get(chunk.objectKey,chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined);if(!obj)throw new Error("missing output-head chunk "+chunk.objectKey);
     const bytes=new Uint8Array(await obj.arrayBuffer());
     const values=projectVocabularyChunk({bytes,dtype:chunk.dtype,hidden,hiddenSize,rowCount:chunk.rowCount});
     logits.set(values,chunk.firstToken);
   }
   return logits;
+}
+
+export class Qwen3EmbeddingStore {
+  constructor({bucket,descriptor,hiddenSize,vocabSize}){this.bucket=bucket;this.descriptor=descriptor;this.hiddenSize=hiddenSize;this.vocabSize=vocabSize;this.rowBytes=descriptor.dtype==="Q4_K"?(hiddenSize/256)*144:descriptor.dtype==="Q6_K"?(hiddenSize/256)*210:descriptor.dtype==="F32"?hiddenSize*4:hiddenSize*2;}
+  async get(tokenId){
+    if(!Number.isSafeInteger(tokenId)||tokenId<0||tokenId>=this.vocabSize)throw new RangeError("embedding token id out of range");
+    const chunk=this.descriptor.chunks.find(c=>tokenId>=c.firstToken&&tokenId<c.firstToken+c.rowCount);
+    if(!chunk)throw new Error("embedding manifest has no chunk for token "+tokenId);
+    const offset=(chunk.offset||0)+(tokenId-chunk.firstToken)*this.rowBytes;
+    const obj=await this.bucket.get(chunk.objectKey,{range:{offset,length:this.rowBytes}});
+    if(!obj)throw new Error("missing embedding tensor chunk "+chunk.objectKey);
+    const bytes=new Uint8Array(await obj.arrayBuffer());
+    if(bytes.length!==this.rowBytes)throw new Error("embedding row range length mismatch");
+    return embeddingRow({bytes,dtype:this.descriptor.dtype,shape:[this.hiddenSize,1],tokenId:0});
+  }
 }
