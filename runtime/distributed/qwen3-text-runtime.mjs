@@ -1,0 +1,35 @@
+import {sampleLogits} from "./qwen3-sampling.mjs";
+import {formatQwen3Chat} from "./qwen3-chat-template.mjs";
+export class Qwen3TextRuntime {
+  constructor({tokenizer,embedToken,forwardLayers,projectLogits,finalNorm,defaults={}}){
+    for(const [name,fn] of Object.entries({embedToken,forwardLayers,projectLogits,finalNorm}))if(typeof fn!=="function")throw new TypeError(name+" callback is required");
+    if(!tokenizer||typeof tokenizer.encode!=="function"||typeof tokenizer.decode!=="function")throw new TypeError("Qwen3 tokenizer is required");
+    this.tokenizer=tokenizer;this.embedToken=embedToken;this.forwardLayers=forwardLayers;this.projectLogits=projectLogits;this.finalNorm=finalNorm;this.defaults=defaults;
+  }
+  async *generate({messages,prompt,maxNewTokens=128,temperature=0,topK=0,topP=1,stopTokenIds=[],sessionId,signal}={}){
+    if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>4096)throw new RangeError("maxNewTokens must be between 1 and 4096");
+    if((messages===undefined)===(prompt===undefined))throw new TypeError("provide exactly one of messages or prompt");
+    const text=messages?formatQwen3Chat(messages):prompt;
+    const promptIds=this.tokenizer.encode(text);
+    if(!promptIds.length)throw new Error("prompt produced no tokens");
+    const kv=Object.create(null);let logits;
+    for(let position=0;position<promptIds.length;position++){
+      if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
+      const embedding=await this.embedToken(promptIds[position]);
+      const hidden=await this.forwardLayers(embedding,{position,kv,sessionId});
+      if(position===promptIds.length-1)logits=await this.projectLogits(await this.finalNorm(hidden));
+    }
+    const stop=new Set(stopTokenIds);
+    if(this.tokenizer.eosTokenId!==undefined)stop.add(this.tokenizer.eosTokenId);
+    const options={...this.defaults,temperature,topK,topP};
+    for(let i=0;i<maxNewTokens;i++){
+      if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
+      const id=sampleLogits(logits,options);
+      if(stop.has(id))return;
+      yield {tokenId:id,text:this.tokenizer.decode([id]),index:i};
+      const embedding=await this.embedToken(id);
+      const hidden=await this.forwardLayers(embedding,{position:promptIds.length+i,kv,sessionId});
+      logits=await this.projectLogits(await this.finalNorm(hidden));
+    }
+  }
+}
