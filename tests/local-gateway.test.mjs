@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { createLocalGateway } from "../local/server.mjs";
 
 async function listen(server) {
-  if (!server.listening) await once(server, "listening");
+  if (!server.address()) await once(server, "listening");
   return server.address().port;
 }
 function close(server) {
@@ -59,7 +59,7 @@ test("local gateway rejects malformed and oversized requests", async () => {
     const noMessages = await fetch("http://127.0.0.1:" + gatewayPort + "/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(noMessages.status, 400);
   } finally {
-    await close(gateway);
-    await close(upstream);
+    close(gateway);
+    close(upstream);
   }
 });
