@@ -1,6 +1,7 @@
 import { assertShardManifest } from "./shard-manifest.mjs";
 import { loadAssignedShard, readJsonObject } from "./r2-shard-loader.mjs";
 import { Qwen3ShardExecutor } from "./qwen3-executor.mjs";
+import { projectVocabularyChunk } from "./qwen3-output.mjs";
 
 export class Qwen3LayerShardDO {
   constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;}
@@ -26,6 +27,30 @@ export class Qwen3LayerShardDO {
   async fetch(request){
     const url=new URL(request.url);
     if(request.method==="GET"&&url.pathname==="/health"){this.pruneSessions();const shardId=Number(url.searchParams.get("shardId")||0);const s=await this.load(shardId);return Response.json({ok:true,modelId:s.modelId,shardId:s.shardId,firstLayer:s.firstLayer,lastLayerExclusive:s.lastLayerExclusive,loadedTensorCount:Object.keys(s.tensors).length,loadedWeightBytes:s.weightBytes,activeSessions:this.sessions.size});}
+    if(request.method==="POST"&&url.pathname==="/v1/output/project"){
+      const chunkIndex=Number(url.searchParams.get("chunkIndex"));
+      if(!Number.isSafeInteger(chunkIndex)||chunkIndex<0)return Response.json({error:"invalid output chunk index"},{status:400});
+      if(!this.manifest){
+        const key=this.env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json";
+        this.manifest=assertShardManifest(await readJsonObject(this.env.WEIGHTS,key));
+      }
+      const chunks=this.manifest.outputHead?.chunks;
+      const chunk=Array.isArray(chunks)?chunks[chunkIndex]:null;
+      if(!chunk)return Response.json({error:"unknown output-head chunk "+chunkIndex},{status:404});
+      const inputBytes=new Uint8Array(await request.arrayBuffer());
+      if(inputBytes.byteLength!==this.manifest.hiddenSize*4)return Response.json({error:"output projection hidden-state width mismatch"},{status:400});
+      const inputView=new DataView(inputBytes.buffer,inputBytes.byteOffset,inputBytes.byteLength),hidden=new Float32Array(this.manifest.hiddenSize);
+      for(let i=0;i<hidden.length;i++){hidden[i]=inputView.getFloat32(i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"output projection hidden state contains a non-finite value"},{status:400});}
+      const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
+      const object=await this.env.WEIGHTS.get(chunk.objectKey,options);
+      if(!object)return Response.json({error:"missing output-head chunk "+chunk.objectKey},{status:404});
+      const weights=new Uint8Array(await object.arrayBuffer());
+      if(weights.byteLength!==chunk.byteLength)return Response.json({error:"output-head chunk byte length mismatch"},{status:500});
+      const logits=projectVocabularyChunk({bytes:weights,dtype:chunk.dtype,hidden,hiddenSize:this.manifest.hiddenSize,rowCount:chunk.rowCount});
+      const result=new Uint8Array(logits.length*4),resultView=new DataView(result.buffer);
+      for(let i=0;i<logits.length;i++)resultView.setFloat32(i*4,logits[i],true);
+      return new Response(result,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-output-chunk":String(chunkIndex)}});
+    }
     if(request.method==="POST"&&url.pathname==="/v1/session/close"){
       this.pruneSessions();
       const body=await request.json();
