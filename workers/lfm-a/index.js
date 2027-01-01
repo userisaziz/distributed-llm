@@ -175,9 +175,9 @@ export class Shard extends DurableObject {
     return this.mv(this.t.output, rms(h, this.t["token_embd_norm.weight"]));
   }
   async fetch(request) {
-    const { ids, max, region: requestedRegion } = await request.json();
+    const { ids, max, region: requestedRegion, session: requestedSession } = await request.json();
     const region = requestedRegion === "apac" ? "apac" : "weur";
-    const session = requestedRegion ? ids.length : null;
+    const session = requestedRegion ? (requestedSession || ids.length) : null;
     if (new URL(request.url).pathname === "/debug/logits") {
       if (this.env.DEBUG_LOGITS !== "enabled") return new Response("Not found", { status: 404 });
       if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy", { status: 503 });
