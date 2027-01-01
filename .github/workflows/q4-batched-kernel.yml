@@ -20,18 +20,15 @@ jobs:
           sudo apt-get install -y wabt
           # The legacy modules use SIMD; enable the full proposal set in WABT.
           wasm2wat --enable-all workers/lfm-a/n.wasm -o /tmp/n.wat
-          wasm-objdump -x workers/lfm-a/n.wasm > /tmp/n.exports.txt
-          # m.wasm is only the memory/quantization provider; capture its metadata
-          # without making its newer SIMD dialect a blocker for n.wasm analysis.
-          wasm-objdump -h workers/lfm-a/m.wasm > /tmp/m.sections.txt || true
+          # Keep the textual disassembly; WABT's objdump parser does not support
+          # every SIMD opcode emitted by the existing compiler.
       - name: Upload legacy kernel disassembly
         uses: actions/upload-artifact@v4
         with:
           name: legacy-wasm-disassembly
           path: |
             /tmp/n.wat
-            /tmp/m.sections.txt
-            /tmp/n.exports.txt
+
       - name: Native scalar-reference test
         run: |
           clang -O2 -Wall -Wextra -Werror -Iworkers/lfm-a -o /tmp/q4-test workers/lfm-a/q4-batch-test.c
