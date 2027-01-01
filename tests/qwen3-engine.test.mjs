@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Qwen3Decoder } from "../runtime/engine/qwen3-decoder.mjs";
+import { createDecoder, listExecutableArchitectures } from "../runtime/engine/index.mjs";
 
 function fixture(){
   const d={layers:1,hiddenSize:4,attentionHeads:2,kvHeads:1,headDim:2,intermediateSize:6,vocabSize:8};
@@ -17,9 +18,9 @@ function fixture(){
 }
 test("Qwen3 decoder executes prefill and autoregressive decode with isolated KV state",()=>{
   const f=fixture(),a=new Qwen3Decoder(f),b=new Qwen3Decoder(f);
-  const logits=a.prefill([1,2]);assert.equal(logits.length,8);assert.ok([...logits].every(Number.isFinite));assert.equal(a.position,2);
+  const logits=a.prefill([1,2]);const initial=[...logits];assert.equal(logits.length,8);assert.ok([...logits].every(Number.isFinite));assert.equal(a.position,2);
   const next=a.step(3);assert.equal(next.length,8);assert.equal(a.position,3);
-  const fresh=b.prefill([1,2]);assert.deepEqual([...fresh],[...f.tensors["lm_head.weight"].slice(0,0),...fresh]);
+  const fresh=b.prefill([1,2]);assert.deepEqual([...fresh],initial);
   assert.equal(b.position,2);
   a.reset();assert.equal(a.position,0);assert.equal(a.layers[0].cacheK.length,0);
 });
@@ -34,4 +35,10 @@ test("Qwen3 greedy generation returns token IDs and respects EOS",()=>{
   const out=m.generate({promptTokenIds:[1],maxTokens:3,eosTokenIds:[7]});
   assert.ok(out.tokenIds.length>=1&&out.tokenIds.length<=3);
   assert.ok(["stop","max_tokens","length"].includes(out.finishReason));
+});
+
+test("engine factory exposes only implemented execution backends",()=>{
+  assert.deepEqual(listExecutableArchitectures(),["qwen3"]);
+  const f=fixture();assert.ok(createDecoder(f) instanceof Qwen3Decoder);
+  assert.throws(()=>createDecoder({manifest:{...f.manifest,architecture:"llama"},tensors:f.tensors}),/no executable engine yet/);
 });
