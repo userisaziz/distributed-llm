@@ -17,15 +17,15 @@ export function validateShardManifest(m) {
       if(!Number.isSafeInteger(s.id)||s.id<0||ids.has(s.id)) errors.push("shard id is invalid or duplicated at "+i); ids.add(s.id);
       if(!Number.isSafeInteger(s.firstLayer)||!Number.isSafeInteger(s.lastLayerExclusive)||s.firstLayer<0||s.lastLayerExclusive<=s.firstLayer||s.lastLayerExclusive>m.layerCount) errors.push("invalid layer range in shard "+s.id);
       else for(let n=s.firstLayer;n<s.lastLayerExclusive;n++) covered[n]++;
-      if(!SAFE_KEY(s.objectKey)) errors.push("invalid objectKey in shard "+s.id);
+      if(s.objectKey!==undefined&&!SAFE_KEY(s.objectKey)) errors.push("invalid objectKey in shard "+s.id);
       if(!POSITIVE(s.weightBytes)) errors.push("invalid weightBytes in shard "+s.id);
-      if(!Array.isArray(s.tensors)) errors.push("shard tensors must be an array in shard "+s.id);
+      if(!Array.isArray(s.tensors)||!s.tensors.length) errors.push("shard tensors must be a non-empty array in shard "+s.id);
       else {
         const names=new Set();
         for(const t of s.tensors){
           if(!t||typeof t.name!=="string"||!t.name||names.has(t.name)) errors.push("invalid or duplicate tensor name in shard "+s.id);
           else names.add(t.name);
-          if(!Number.isSafeInteger(t.offset)||t.offset<0||!POSITIVE(t.byteLength)) errors.push("invalid tensor byte range in shard "+s.id);
+          if((t.objectKey!==undefined&&!SAFE_KEY(t.objectKey))||(!SAFE_KEY(s.objectKey)&&!SAFE_KEY(t.objectKey))) errors.push("tensor has no valid R2 object key in shard "+s.id);\n          if(!Number.isSafeInteger(t.offset)||t.offset<0||!POSITIVE(t.byteLength)) errors.push("invalid tensor byte range in shard "+s.id);
           if(!Array.isArray(t.shape)||!t.shape.length||!t.shape.every(POSITIVE)) errors.push("invalid tensor shape in shard "+s.id);
           if(!["Q4_K","Q6_K","F16","F32","BF16"].includes(t.dtype)) errors.push("unsupported tensor dtype in shard "+s.id+": "+t.dtype);
         }
