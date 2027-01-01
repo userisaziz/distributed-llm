@@ -115,6 +115,9 @@ export class Qwen3LayerShardDO {
       const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength),count=bytes.byteLength/vectorBytes;
       if(body.position+count>maxContext)return Response.json({error:"prefill batch exceeds runtime context limit"},{status:413});
       let state=await this.getSession(body.sessionId);
+      if(state?.lastRequest?.kind==="batch"&&state.lastRequest.position===body.position&&state.lastRequest.count===count){
+        return new Response(state.lastRequest.output.slice(),{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count),"x-idempotent-replay":"1"}});
+      }
       if(!state){
         if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
         const maxSessions=Number(this.env.MAX_SESSIONS||1);
@@ -130,6 +133,7 @@ export class Qwen3LayerShardDO {
         for(let i=0;i<width;i++)outputView.setFloat32(base+i*4,result[i],true);
         state.lastPosition=body.position+token;state.lastActivity=Date.now();
       }
+      state.lastRequest={kind:"batch",position:body.position,count,output:output.slice()};
       await this.saveSession(body.sessionId,state);
       return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count)}});
     }
@@ -159,6 +163,12 @@ export class Qwen3LayerShardDO {
     const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength);
     if(body.position>=maxContext)return Response.json({error:"runtime context limit reached; configured limit is "+maxContext},{status:413});
     let state=await this.getSession(body.sessionId);
+    if(state?.lastRequest?.kind==="decode"&&state.lastRequest.position===body.position&&state.lastRequest.binary===binary){
+      const replay=state.lastRequest.output;
+      return binary
+        ? new Response(replay.slice(),{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-idempotent-replay":"1"}})
+        : Response.json(replay);
+    }
     if(!state){
       if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
       const maxSessions=Number(this.env.MAX_SESSIONS||1);
@@ -167,15 +177,20 @@ export class Qwen3LayerShardDO {
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
     const hidden=this.executor.forward({shard,hidden:hiddenInput,position:body.position,kv:state.kv});
-    state.lastPosition=body.position;state.lastActivity=Date.now();await this.saveSession(body.sessionId,state);
-    // Each shard returns to the coordinator. The coordinator calls the next shard
-    // directly, keeping Durable Object fetch depth constant instead of nesting
-    // one DO fetch inside another (Cloudflare caps subrequest depth).
+    state.lastPosition=body.position;state.lastActivity=Date.now();
+    let responseBody;
     if(binary){
       const bytes=new Uint8Array(hidden.length*4),view=new DataView(bytes.buffer);
       for(let i=0;i<hidden.length;i++)view.setFloat32(i*4,hidden[i],true);
-      return new Response(bytes,{headers:{"content-type":"application/octet-stream","cache-control":"no-store"}});
-    }
-    return Response.json({shardId:shard.shardId,position:body.position,hidden:Array.from(hidden)});
+      responseBody=bytes;
+    }else responseBody={shardId:shard.shardId,position:body.position,hidden:Array.from(hidden)};
+    state.lastRequest={kind:"decode",position:body.position,binary,output:binary?responseBody.slice():responseBody};
+    await this.saveSession(body.sessionId,state);
+    // Each shard returns to the coordinator. The coordinator calls the next shard
+    // directly, keeping Durable Object fetch depth constant instead of nesting
+    // one DO fetch inside another (Cloudflare caps subrequest depth).
+    return binary
+      ? new Response(responseBody,{headers:{"content-type":"application/octet-stream","cache-control":"no-store"}})
+      : Response.json(responseBody);
   }
 }
