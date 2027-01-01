@@ -15,7 +15,7 @@ test("Qwen3 example manifest validates and adapter plans GQA", () => {
   assert.equal(assertManifest(qwen).modelId, "Qwen3-4B-Q4_K_M");
   assert.deepEqual(getArchitecture("qwen3").validate(qwen), { groupedQueryAttention: true, queryGroups: 4, queryProjectionSize: 4096, kvProjectionSize: 2048 });
   assert.equal(getArchitecture("qwen3").planLayer(0, qwen)[4].op, "rope");
-  assert.deepEqual(listArchitectures(), ["qwen3"]);
+  assert.deepEqual(listArchitectures(), ["llama","mistral","qwen2","qwen3"]);
 });
 test("manifest rejects invalid GQA dimensions", () => { const bad = structuredClone(qwen); bad.dimensions.kvHeads = 7; assert.ok(validateManifest(bad).some(x => x.includes("divisible"))); });
 test("KV estimator and memory capacity planner", () => {
