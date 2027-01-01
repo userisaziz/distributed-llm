@@ -28,7 +28,8 @@ function mergeBpe(symbols,ranks){
   }
   return symbols;
 }
-const REGEX_META=new Set([".","*","+","?","^","$","{","}","(",")","|","[","]","\\","/"]);\nfunction escapeRegex(s){let out="";for(const ch of s)out+=(REGEX_META.has(ch)?"\\":"")+ch;return out;}
+const REGEX_META=new Set([".","*","+","?","^","$","{","}","(",")","|","[","]","\\","/"]);
+function escapeRegex(s){let out="";for(const ch of s)out+=(REGEX_META.has(ch)?"\\":"")+ch;return out;}
 export class Qwen3Tokenizer {
   constructor({tokens,merges=[],specialTokens={},unknownTokenId=null}){
     if(!Array.isArray(tokens)||tokens.length===0)throw new TypeError("GGUF tokenizer tokens are required");
