@@ -23,7 +23,7 @@ export function decodeSafeTensors(input,{includeNames=null}={}){
       const at=meta.offset+i*width;
       if(meta.dtype==="F32")out[i]=view.getFloat32(at,true);
       else if(meta.dtype==="F16")out[i]=halfToFloat(view.getUint16(at,true));
-      else out[i]=view.getUint16(at,true)<<16; // replaced below with bit reinterpretation
+      else if(meta.dtype==="F16")out[i]=halfToFloat(view.getUint16(at,true));
     }
     if(meta.dtype==="BF16"){
       const bits=new Uint32Array(count);
