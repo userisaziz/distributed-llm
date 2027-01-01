@@ -195,7 +195,7 @@ export class Shard extends DurableObject {
           if (seen.has(i)) score = score > 0 ? score / 1.05 : score * 1.05;
           if (score > bestScore) { bestScore = score; firstToken = i; }
         }
-        const decodeLogits = this.head(await this.step(firstToken, ids.length, true, region, session));
+        const decodeLogits = await this.step(firstToken, ids.length, true, region, session);
         this.busy = 0;
         return Response.json({ logits: Array.from(logits), first_token: firstToken, decode_logits: Array.from(decodeLogits) });
       } catch (e) {
