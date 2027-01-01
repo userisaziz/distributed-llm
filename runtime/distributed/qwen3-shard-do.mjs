@@ -57,6 +57,7 @@ export class Qwen3LayerShardDO {
     return this.loaded;
   }
   async forwardLayers(shardId,hidden,position,kv){
+    if(!Array.isArray(this.manifest?.shards))return this.executor.forward({shard:this.loaded,hidden,position,kv});
     const descriptor=this.manifest.shards.find(x=>x.id===shardId);
     if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
     let current=hidden;
