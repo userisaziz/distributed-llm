@@ -5,15 +5,44 @@ import { projectVocabularyChunk } from "./qwen3-output.mjs";
 
 export class Qwen3LayerShardDO {
   constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;this.outputChunkCache=new Map();}
-  pruneSessions(now=Date.now()){
+  sessionKey(id){return "qwen3-session:"+id;}
+  sessionTtl(){
     const configured=Number(this.env.SESSION_TTL_MS||900000);
-    const ttl=Number.isFinite(configured)&&configured>=1000?configured:900000;
+    return Number.isFinite(configured)&&configured>=1000?configured:900000;
+  }
+  pruneSessions(now=Date.now()){
+    const ttl=this.sessionTtl();
     let removed=0;
     for(const [id,state] of this.sessions){
       const lastActivity=Number(state.lastActivity||state.createdAt||0);
-      if(!lastActivity||now-lastActivity>ttl){this.sessions.delete(id);removed++;}
+      if(!lastActivity||now-lastActivity>ttl){
+        this.sessions.delete(id);
+        if(this.ctx?.storage?.delete)this.ctx.storage.delete(this.sessionKey(id)).catch(()=>{});
+        removed++;
+      }
     }
     return removed;
+  }
+  async getSession(id){
+    let state=this.sessions.get(id);
+    if(!state&&this.ctx?.storage?.get)state=await this.ctx.storage.get(this.sessionKey(id));
+    if(!state)return null;
+    const lastActivity=Number(state.lastActivity||state.createdAt||0);
+    if(!lastActivity||Date.now()-lastActivity>this.sessionTtl()){
+      this.sessions.delete(id);
+      if(this.ctx?.storage?.delete)await this.ctx.storage.delete(this.sessionKey(id));
+      return null;
+    }
+    this.sessions.set(id,state);
+    return state;
+  }
+  async saveSession(id,state){
+    this.sessions.set(id,state);
+    if(this.ctx?.storage?.put)await this.ctx.storage.put(this.sessionKey(id),state);
+  }
+  async deleteSession(id){
+    this.sessions.delete(id);
+    if(this.ctx?.storage?.delete)await this.ctx.storage.delete(this.sessionKey(id));
   }
   async load(shardId){
     if(this.loaded){if(this.loaded.shardId!==shardId)throw new Error("Durable Object is pinned to a different shard id");return this.loaded;}
@@ -66,7 +95,7 @@ export class Qwen3LayerShardDO {
       this.pruneSessions();
       const body=await request.json();
       if(typeof body.sessionId!=="string")return Response.json({error:"invalid sessionId"},{status:400});
-      this.sessions.delete(body.sessionId);
+      await this.deleteSession(body.sessionId);
       return Response.json({ok:true});
     }
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
@@ -85,7 +114,7 @@ export class Qwen3LayerShardDO {
       if(body.shardId!==shard.shardId)return Response.json({error:"shardId mismatch"},{status:400});
       const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength),count=bytes.byteLength/vectorBytes;
       if(body.position+count>maxContext)return Response.json({error:"prefill batch exceeds runtime context limit"},{status:413});
-      let state=this.sessions.get(body.sessionId);
+      let state=await this.getSession(body.sessionId);
       if(!state){
         if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
         const maxSessions=Number(this.env.MAX_SESSIONS||1);
@@ -101,7 +130,7 @@ export class Qwen3LayerShardDO {
         for(let i=0;i<width;i++)outputView.setFloat32(base+i*4,result[i],true);
         state.lastPosition=body.position+token;state.lastActivity=Date.now();
       }
-      this.sessions.set(body.sessionId,state);
+      await this.saveSession(body.sessionId,state);
       return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count)}});
     }
     let body,hiddenInput;
