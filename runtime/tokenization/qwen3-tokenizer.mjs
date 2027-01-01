@@ -14,7 +14,7 @@ function buildByteMap() {
 }
 const BYTE_ENCODER=buildByteMap();
 for(const [byte,char] of BYTE_ENCODER){encoder.set(byte,char);decoder.set(char.codePointAt(0),byte);}
-const PRETOKEN=/(?:'(?:s|t|re|ve|m|ll|d)| ?\\p{L}+| ?\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+)/giu;
+const PRETOKEN=/(?:'(?:s|t|re|ve|m|ll|d)| ?\p{L}+| ?\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\\S)|\s+)/giu;
 const utf8=new TextEncoder();
 const utf8Decoder=new TextDecoder("utf-8",{fatal:false});
 function toByteAlphabet(text){let out="";for(const b of utf8.encode(text))out+=encoder.get(b);return out;}
@@ -50,7 +50,7 @@ export class Qwen3Tokenizer {
     if(!Array.isArray(tokens)||!Array.isArray(merges))throw new Error("GGUF is missing Qwen tokenizer tokens or BPE merges");
     const types=metadata["tokenizer.ggml.token_type"]||[];
     const specialTokens={};
-    for(let i=0;i<tokens.length;i++)if(types[i]===3||/^<\\|.*\\|>$/.test(tokens[i]))specialTokens[tokens[i]]=i;
+    for(let i=0;i<tokens.length;i++)if(types[i]===3||/^<\|.*\|>$/.test(tokens[i]))specialTokens[tokens[i]]=i;
     return new Qwen3Tokenizer({tokens,merges,specialTokens,unknownTokenId:metadata["tokenizer.ggml.unknown_token_id"]??null});
   }
   encode(text,{addSpecialTokens=false}={}){
