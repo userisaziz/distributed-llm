@@ -18,12 +18,23 @@
       "name": "TOK",
       "class_name": "Tokenizer",
       "namespace_id": "81f97bf142e6405fb93dd35be49b9c65"
+    },
+    {
+      "type": "r2_bucket",
+      "name": "WEIGHTS",
+      "bucket_name": "distributed-llm-weights"
     }
   ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
-    "logs": { "enabled": true, "persist": true, "invocation_logs": true },
-    "traces": { "enabled": false }
+    "logs": {
+      "enabled": true,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
   }
 }
