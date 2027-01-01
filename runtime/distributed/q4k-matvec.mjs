@@ -17,11 +17,7 @@ export function decodeQ4KBlock(bytes,offset=0){
   }
   return out;
 }
-/**
- * Fused Q4_K matrix-vector product. Decodes packed nibbles directly into the
- * dot product, avoiding one 256-float allocation per quantization block.
- * Matrix layout is GGML [input, output], row-major by output channel.
- */
+/** Fused Q4_K dot product; no temporary dequantized block allocations. */
 export function q4kMatvec({bytes,input,outputSize,inputSize}){
   if(!(input instanceof Float32Array)||!(bytes instanceof Uint8Array))throw new TypeError("Q4_K matvec requires Uint8Array weights and Float32Array input");
   if(!Number.isSafeInteger(inputSize)||!Number.isSafeInteger(outputSize)||input.length!==inputSize||inputSize%256!==0||bytes.length!==outputSize*(inputSize/256)*144)throw new RangeError("Q4_K matrix dimensions or byte length mismatch");
@@ -39,6 +35,30 @@ export function q4kMatvec({bytes,input,outputSize,inputSize}){
           sum+=(a*(q&15)-b)*input[x0+j];
           sum+=(c*(q>>>4)-e)*input[x0+j+32];
         }
+      }
+    }
+    out[row]=sum;
+  }
+  return out;
+}
+/** Fused Q6_K dot product; preserves GGML's 256-value block ordering. */
+export function q6kMatvec({bytes,input,outputSize,inputSize}){
+  if(!(input instanceof Float32Array)||!(bytes instanceof Uint8Array))throw new TypeError("Q6_K matvec requires Uint8Array weights and Float32Array input");
+  if(!Number.isSafeInteger(inputSize)||!Number.isSafeInteger(outputSize)||input.length!==inputSize||inputSize%256!==0||bytes.length!==outputSize*(inputSize/256)*210)throw new RangeError("Q6_K matrix dimensions or byte length mismatch");
+  const out=new Float32Array(outputSize),blocks=inputSize/256,view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  for(let row=0;row<outputSize;row++){
+    let sum=0,base=row*blocks*210;
+    for(let bi=0;bi<blocks;bi++){
+      const off=base+bi*210,ql=off,qh=off+128,sc=off+192,d=halfToFloat(view.getUint16(off+208,true)),xBase=bi*256;
+      const scales=new Int8Array(bytes.buffer,bytes.byteOffset+sc,16);
+      for(let n=0;n<256;n+=128)for(let l=0;l<32;l++){
+        const is=(n>>4)+(l>>4),hi=bytes[qh+(n>>2)+l],a=bytes[ql+(n>>1)+l],b=bytes[ql+(n>>1)+l+32];
+        const q1=(a&15)|((hi&3)<<4),q2=(b&15)|(((hi>>2)&3)<<4),q3=(a>>4)|(((hi>>4)&3)<<4),q4=(b>>4)|(((hi>>6)&3)<<4);
+        const x=xBase+n+l;
+        sum+=d*scales[is]*(q1-32)*input[x];
+        sum+=d*scales[is+2]*(q2-32)*input[x+32];
+        sum+=d*scales[is+4]*(q3-32)*input[x+64];
+        sum+=d*scales[is+6]*(q4-32)*input[x+96];
       }
     }
     out[row]=sum;
