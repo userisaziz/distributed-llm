@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - feat/r2-prepared-weights-ready
-    paths:
-      - .github/workflows/staging-benchmark.yml
   workflow_dispatch:
 
 permissions:
