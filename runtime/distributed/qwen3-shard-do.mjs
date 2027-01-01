@@ -4,6 +4,16 @@ import { Qwen3ShardExecutor } from "./qwen3-executor.mjs";
 
 export class Qwen3LayerShardDO {
   constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;}
+  pruneSessions(now=Date.now()){
+    const configured=Number(this.env.SESSION_TTL_MS||120000);
+    const ttl=Number.isFinite(configured)&&configured>=1000?configured:120000;
+    let removed=0;
+    for(const [id,state] of this.sessions){
+      const lastActivity=Number(state.lastActivity||state.createdAt||0);
+      if(!lastActivity||now-lastActivity>ttl){this.sessions.delete(id);removed++;}
+    }
+    return removed;
+  }
   async load(shardId){
     if(this.loaded){if(this.loaded.shardId!==shardId)throw new Error("Durable Object is pinned to a different shard id");return this.loaded;}
     const key=this.env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json";
@@ -15,8 +25,9 @@ export class Qwen3LayerShardDO {
   }
   async fetch(request){
     const url=new URL(request.url);
-    if(request.method==="GET"&&url.pathname==="/health"){const shardId=Number(url.searchParams.get("shardId")||0);const s=await this.load(shardId);return Response.json({ok:true,modelId:s.modelId,shardId:s.shardId,firstLayer:s.firstLayer,lastLayerExclusive:s.lastLayerExclusive,loadedTensorCount:Object.keys(s.tensors).length,loadedWeightBytes:s.weightBytes,activeSessions:this.sessions.size});}
+    if(request.method==="GET"&&url.pathname==="/health"){this.pruneSessions();const shardId=Number(url.searchParams.get("shardId")||0);const s=await this.load(shardId);return Response.json({ok:true,modelId:s.modelId,shardId:s.shardId,firstLayer:s.firstLayer,lastLayerExclusive:s.lastLayerExclusive,loadedTensorCount:Object.keys(s.tensors).length,loadedWeightBytes:s.weightBytes,activeSessions:this.sessions.size});}
     if(request.method==="POST"&&url.pathname==="/v1/session/close"){
+      this.pruneSessions();
       const body=await request.json();
       if(typeof body.sessionId!=="string")return Response.json({error:"invalid sessionId"},{status:400});
       this.sessions.delete(body.sessionId);
@@ -27,6 +38,7 @@ export class Qwen3LayerShardDO {
       return Response.json({ok:true});
     }
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
+    this.pruneSessions();
     const body=await request.json();
     if(typeof body.sessionId!=="string"||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.sessionId))return Response.json({error:"invalid sessionId"},{status:400});
     if(!Number.isSafeInteger(body.position)||body.position<0)return Response.json({error:"invalid position"},{status:400});
@@ -41,11 +53,11 @@ export class Qwen3LayerShardDO {
       if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
       const maxSessions=Number(this.env.MAX_SESSIONS||1);
       if(this.sessions.size>=maxSessions)return Response.json({error:"shard session memory is full"},{status:429});
-      state={lastPosition:-1,kv:Object.create(null)};
+      state={lastPosition:-1,createdAt:Date.now(),lastActivity:Date.now(),kv:Object.create(null)};
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
     const hidden=this.executor.forward({shard,hidden:Float32Array.from(body.hidden),position:body.position,kv:state.kv});
-    state.lastPosition=body.position;this.sessions.set(body.sessionId,state);
+    state.lastPosition=body.position;state.lastActivity=Date.now();this.sessions.set(body.sessionId,state);
     if(shard.shardId+1<this.manifest.shards.length){
       if(!this.env.SHARDS)return Response.json({error:"SHARDS Durable Object namespace binding is required for distributed execution"},{status:503});
       const next=this.env.SHARDS.get(this.env.SHARDS.idFromName(this.manifest.modelId+":shard:"+String(shard.shardId+1)));
