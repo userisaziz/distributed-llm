@@ -192,7 +192,7 @@ export class Shard extends DurableObject {
         return new Response("Logits diagnostic failed: " + e.message, { status: 500 });
       }
     }
-    if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy with another reply, try again shortly.");
+    if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy with another reply, try again shortly.", { status: 503 });
     this.busy = Date.now();
     const enc = new TextEncoder(), dec = new TextDecoder();
     const chars = [], bytes = new Map();
@@ -224,11 +224,13 @@ export class Shard extends DurableObject {
           if (stop || made >= max || pos >= MAXPOS) {
             const secs = (Date.now() - started) / 1000;
             c.enqueue(enc.encode("\n[" + made + " tokens" + (secs > 0 ? ", " + (made / secs).toFixed(1) + " tok/s" : "") + "]"));
+            console.log("generation complete", { made, pos, max, region, session, stop });
             this.busy = 0; c.close(); return;
           }
           this.busy = Date.now();
           logits = await this.step(best, pos++, true, region, session);
         } catch (e) {
+          console.error("generation stream failed", e, { made, pos, max, region, session });
           this.busy = 0; c.enqueue(enc.encode("\nError: " + e.message)); c.close();
         }
       },
