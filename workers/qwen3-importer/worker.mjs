@@ -15,20 +15,19 @@ async function callShard(env,id,url,init){
   let attempt=0;
   while(true){
     try{
+      // Consume the response inside the retry boundary: DO resets can surface
+      // while reading a successful-looking response stream, not only at fetch().
       const response=await shard(env,id).fetch(url,init);
-      // Cloudflare may surface an in-flight DO code-update reset as an HTTP
-      // 5xx response instead of rejecting the stub fetch promise.
-      if(response.status>=500){
-        const detail=await response.clone().text().catch(()=>"");
-        const reset=/Durable Object reset because its code was updated/i.test(detail);
-        if(reset&&!init.signal?.aborted&&attempt<3){
-          const delay=150*(2**attempt)+Math.floor(Math.random()*150);
-          attempt++;
-          await new Promise(resolve=>setTimeout(resolve,delay));
-          continue;
-        }
+      const bytes=new Uint8Array(await response.arrayBuffer());
+      const text=response.status>=500?new TextDecoder().decode(bytes):"";
+      const reset=/Durable Object reset because its code was updated/i.test(text);
+      if(reset&&!init.signal?.aborted&&attempt<3){
+        const delay=150*(2**attempt)+Math.floor(Math.random()*150);
+        attempt++;
+        await new Promise(resolve=>setTimeout(resolve,delay));
+        continue;
       }
-      return response;
+      return new Response(bytes,{status:response.status,statusText:response.statusText,headers:response.headers});
     }catch(error){
       if(init.signal?.aborted||error?.overloaded)throw error;
       const retryable=error?.retryable===true||error?.isDurableObjectReset===true||/Durable Object reset because its code was updated/i.test(error?.message||"");
