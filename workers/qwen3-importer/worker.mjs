@@ -11,6 +11,20 @@ const CHAT_HTML = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"
 
 function importer(env){return env.IMPORTERS.get(env.IMPORTERS.idFromName("qwen3-4b-q4km-importer"));}
 function shard(env,id){return env.SHARDS.get(env.SHARDS.idFromName("Qwen/Qwen3-4B-GGUF:Q4_K_M:shard:"+id));}
+async function callShard(env,id,url,init){
+  let attempt=0;
+  while(true){
+    try{return await shard(env,id).fetch(url,init);}
+    catch(error){
+      if(init.signal?.aborted||error?.overloaded)throw error;
+      const retryable=error?.retryable===true||error?.isDurableObjectReset===true||/Durable Object reset because its code was updated/i.test(error?.message||"");
+      if(!retryable||attempt>=2)throw error;
+      const delay=100*(2**attempt)+Math.floor(Math.random()*100);
+      attempt++;
+      await new Promise(resolve=>setTimeout(resolve,delay));
+    }
+  }
+}
 export default {
   async scheduled(controller,env){
     const key="qwen3-4b-q4km/v1/import/scheduled-progress.json";
@@ -169,7 +183,7 @@ export default {
           for(const descriptor of manifest.shards){
             currentShard=descriptor.id;
             const target="https://qwen3-shard/v1/layers/forward?batch=1&shardId="+descriptor.id+"&sessionId="+sessionId+"&position="+startPosition;
-            const response=await shard(env,descriptor.id).fetch(target,{method:"POST",headers:{"content-type":"application/octet-stream"},body:encodeBatch(current),signal:abortController.signal});
+            const response=await callShard(env,descriptor.id,target,{method:"POST",headers:{"content-type":"application/octet-stream"},body:encodeBatch(current),signal:abortController.signal});
             if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("prefill shard "+descriptor.id+": "+(detail.error||"distributed prefill failed ("+response.status+")"));}
             current=decodeBatch(new Uint8Array(await response.arrayBuffer()),embeddings.length);
           }
@@ -183,7 +197,7 @@ export default {
             const bytes=new Uint8Array(current.length*4),view=new DataView(bytes.buffer);
             for(let i=0;i<current.length;i++)view.setFloat32(i*4,current[i],true);
             const target="https://qwen3-shard/v1/layers/forward?shardId="+descriptor.id+"&sessionId="+sessionId+"&position="+position;
-            const response=await shard(env,descriptor.id).fetch(target,{method:"POST",headers:{"content-type":"application/octet-stream"},body:bytes,signal:abortController.signal});
+            const response=await callShard(env,descriptor.id,target,{method:"POST",headers:{"content-type":"application/octet-stream"},body:bytes,signal:abortController.signal});
             if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("shard "+descriptor.id+": "+(detail.error||"distributed layer execution failed ("+response.status+")"));}
             const result=new Uint8Array(await response.arrayBuffer());
             if(result.byteLength!==manifest.hiddenSize*4)throw new Error("shard "+descriptor.id+" returned an invalid binary hidden state");
@@ -203,7 +217,7 @@ export default {
           const pieces=await Promise.all(chunks.map(async(chunk,index)=>{
             const shardId=manifest.shards[index]?.id;
             if(!Number.isSafeInteger(shardId)||shardId<0)throw new Error("missing shard mapping for output projection chunk "+index);
-            const response=await shard(env,shardId).fetch("https://qwen3-shard/v1/output/project?chunkIndex="+index,{method:"POST",headers:{"content-type":"application/octet-stream"},body:input.slice(),signal:abortController.signal});
+            const response=await callShard(env,shardId,"https://qwen3-shard/v1/output/project?chunkIndex="+index,{method:"POST",headers:{"content-type":"application/octet-stream"},body:input.slice(),signal:abortController.signal});
             if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("output projection chunk "+index+": "+(detail.error||"distributed projection failed ("+response.status+")"));}
             const bytes=new Uint8Array(await response.arrayBuffer());
             if(bytes.byteLength!==chunk.rowCount*4)throw new Error("output projection chunk "+index+" returned an invalid logits length");
