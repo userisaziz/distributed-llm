@@ -20,8 +20,13 @@ s = json.load(open('$dir/settings.json'))
 print(json.dumps({k: s[k] for k in ('compatibility_date','compatibility_flags','bindings','observability') if k in s} | {'main_module': '$(basename "$main")'}))")"
 
 files=(-F "index.js=@$main;type=application/javascript+module;filename=index.js")
-for w in "$bundle"/*.wasm; do
-  files+=(-F "$(basename "$w")=@$w;type=application/wasm;filename=$(basename "$w")")
+shopt -s nullglob
+# Upload ES module dependencies as well as WASM kernels; missing imports break Worker startup.
+for module in "$bundle"/*.mjs; do
+  files+=(-F "$(basename "$module")=@$module;type=application/javascript+module;filename=$(basename "$module")")
+done
+for wasm in "$bundle"/*.wasm; do
+  files+=(-F "$(basename "$wasm")=@$wasm;type=application/wasm;filename=$(basename "$wasm")")
 done
 
 curl -fsS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \

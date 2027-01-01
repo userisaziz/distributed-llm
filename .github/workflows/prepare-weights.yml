@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feat/r2-prepared-weights
+      - feat/r2-prepared-weights-ready
     paths:
       - '.github/workflows/prepare-weights.yml'
 
