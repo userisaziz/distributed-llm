@@ -1,8 +1,12 @@
 /*
- * Reconstructed portable Q4_0 batched matrix-multiplication kernel.
- * Input weights use canonical GGML Q4_0 row-major blocks (18 bytes per 32 values).
- * Inputs are row-major [batch, cols], outputs are row-major [batch, rows].
- * Each weight block is reused across all activation rows in the batch.
+ * Batched Q4_0 matmul for the exact four-row packed layout produced by
+ * workers/lfm-a/n.wasm::repack().
+ *
+ * For each group of four output rows and each 32-column block, the 72-byte
+ * record is: four little-endian FP16 scales, then four 16-byte nibble rows.
+ * Inputs are row-major [batch, in_cols]; outputs are [batch, out_rows].
+ * This deliberately computes against FP32 activations, avoiding a second
+ * activation quantization pass while preserving the stored Q4_0 weights.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -17,28 +21,37 @@ static float f16_to_f32(uint16_t h) {
   else bits=sign|((exp+112u)<<23)|(mant<<13);
   union { uint32_t u; float f; } v={bits}; return v.f;
 }
+
 #ifdef __wasm__
 __attribute__((export_name("q4_matmul_batch")))
 #endif
 void q4_matmul_batch(const uint8_t *weights,const float *input,float *output,
                      int out_rows,int in_cols,int batch) {
-  if(!weights||!input||!output||out_rows<=0||in_cols<=0||batch<=0||(in_cols&31)) return;
-  const int blocks=in_cols/32, stride=blocks*18;
-  for(int b=0;b<batch;b++) for(int r=0;r<out_rows;r++) {
-    const uint8_t *row=weights+(size_t)r*stride;
+  if(!weights||!input||!output||out_rows<=0||in_cols<=0||batch<=0||
+     (in_cols&31)||(out_rows&3)) return;
+  const int blocks=in_cols/32;
+  const size_t group_stride=(size_t)blocks*72u;
+  for(int b=0;b<batch;b++) {
     const float *x=input+(size_t)b*in_cols;
-    float sum=0.0f;
-    for(int k=0;k<blocks;k++) {
-      const uint8_t *p=row+k*18;
-      uint16_t hb=(uint16_t)p[0]|((uint16_t)p[1]<<8);
-      float scale=f16_to_f32(hb), dot=0.0f;
-      for(int j=0;j<16;j++) {
-        uint8_t q=p[2+j];
-        dot+=((float)(q&15u)-8.0f)*x[k*32+j];
-        dot+=((float)(q>>4)-8.0f)*x[k*32+j+16];
+    float *y=output+(size_t)b*out_rows;
+    for(int g=0;g<out_rows/4;g++) {
+      const uint8_t *group=weights+(size_t)g*group_stride;
+      float sums[4]={0,0,0,0};
+      for(int k=0;k<blocks;k++) {
+        const uint8_t *p=group+(size_t)k*72u;
+        for(int r=0;r<4;r++) {
+          const uint8_t *q=p+8+r*16;
+          uint16_t h=(uint16_t)p[r*2]|((uint16_t)p[r*2+1]<<8);
+          const float scale=f16_to_f32(h);
+          float dot=0.0f;
+          for(int j=0;j<16;j++) {
+            dot+=((float)(q[j]&15u)-8.0f)*x[(size_t)k*32+j];
+            dot+=((float)(q[j]>>4)-8.0f)*x[(size_t)k*32+j+16];
+          }
+          sums[r]+=scale*dot;
+        }
       }
-      sum+=scale*dot;
+      for(int r=0;r<4;r++) y[g*4+r]=sums[r];
     }
-    output[(size_t)b*out_rows+r]=sum;
   }
 }
