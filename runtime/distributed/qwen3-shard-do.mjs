@@ -6,8 +6,8 @@ import { projectVocabularyChunk } from "./qwen3-output.mjs";
 export class Qwen3LayerShardDO {
   constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;this.outputChunkCache=new Map();}
   pruneSessions(now=Date.now()){
-    const configured=Number(this.env.SESSION_TTL_MS||120000);
-    const ttl=Number.isFinite(configured)&&configured>=1000?configured:120000;
+    const configured=Number(this.env.SESSION_TTL_MS||900000);
+    const ttl=Number.isFinite(configured)&&configured>=1000?configured:900000;
     let removed=0;
     for(const [id,state] of this.sessions){
       const lastActivity=Number(state.lastActivity||state.createdAt||0);
