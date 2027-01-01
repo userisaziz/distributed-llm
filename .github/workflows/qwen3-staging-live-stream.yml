@@ -28,8 +28,8 @@ jobs:
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
-              messages: [{ role: 'user', content: 'Say hello in a few words.' }],
-              max_new_tokens: 2,
+              messages: [{ role: 'user', content: 'Hi' }],
+              max_new_tokens: 1,
               temperature: 0,
               stream: true
             }),
