@@ -13,6 +13,9 @@ on:
       - "scripts/q6k-to-q4.mjs"
       - "scripts/test-q6k-conversion.mjs"
       - "scripts/deploy.sh"
+      - "workers/lfm-a/settings.json"
+      - "workers/lfm-b/settings.json"
+      - "workers/lfmchat/settings.json"
       - "workers/lfmchat/index.js"
       - "workers/*-staging/settings.json"
   workflow_dispatch:
