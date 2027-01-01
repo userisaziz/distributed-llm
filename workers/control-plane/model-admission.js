@@ -3,9 +3,12 @@ import { pruneLeases, tryAcquireLease, releaseLease } from "../../runtime/admiss
 
 export class ModelAdmission extends DurableObject {
   async #scheduleAlarm() {
-    const now = Date.now(), stored = await this.ctx.storage.get("leases") || {}, active = pruneLeases(stored, now);
-    if (Object.keys(active).length !== Object.keys(stored).length) await this.ctx.storage.put("leases", active);
-    const expiries = Object.values(active);
+    const now = Date.now();
+    const expiries = await this.ctx.storage.transaction(async tx => {
+      const stored = await tx.get("leases") || {}, active = pruneLeases(stored, now);
+      await tx.put("leases", active);
+      return Object.values(active);
+    });
     if (expiries.length) await this.ctx.storage.setAlarm(Math.min(...expiries));
     else await this.ctx.storage.deleteAlarm();
   }
