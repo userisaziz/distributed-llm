@@ -1,0 +1,8 @@
+name = "qwen3-4b-chat-staging"
+main = "index.mjs"
+compatibility_date = "2026-12-30"
+
+[vars]
+INFERENCE_MODEL = "Qwen/Qwen3-4B"
+# Set INFERENCE_BASE_URL, INFERENCE_API_KEY and CHAT_ACCESS_TOKEN as Worker secrets/vars.
+# The upstream should be an OpenAI-compatible vLLM server running Qwen/Qwen3-4B.
