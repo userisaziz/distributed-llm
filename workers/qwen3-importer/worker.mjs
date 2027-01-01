@@ -175,15 +175,16 @@ export default {
         const encoder=new TextEncoder();
         const stream=new ReadableStream({
           start(controller){
-            const emit=value=>controller.enqueue(encoder.encode("data: "+JSON.stringify(value)+"\\n\\n"));
+            const emit=value=>controller.enqueue(encoder.encode("data: "+JSON.stringify(value)+"\n\n"));
             (async()=>{
               emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{role:"assistant"},finish_reason:null}]});
               let tokens=0;
               for await(const part of runtime.generate(generation)){
-                if(part.text){tokens++;emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{content:part.text},finish_reason:null}]});}
+                if(part.tokenId!==null&&part.tokenId!==undefined)tokens++;
+                if(part.text)emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{content:part.text},finish_reason:null}]});
               }
               emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{},finish_reason:tokens>=maxNewTokens?"length":"stop"}]});
-              controller.enqueue(encoder.encode("data: [DONE]\\n\\n"));controller.close();
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));controller.close();
             })().catch(error=>{
               try{emit({error:{message:error?.message||String(error),type:"server_error"}});controller.enqueue(encoder.encode("data: [DONE]\\n\\n"));controller.close();}catch{}
             }).finally(()=>cleanupSessions());
@@ -194,7 +195,7 @@ export default {
       }
       try{
         let text="",generatedTokens=0;
-        for await(const part of runtime.generate(generation)){text+=part.text;if(part.text)generatedTokens++;}
+        for await(const part of runtime.generate(generation)){text+=part.text;if(part.tokenId!==null&&part.tokenId!==undefined)generatedTokens++;}
         if(openAI)return json({id:completionId,object:"chat.completion",created,model:modelName,choices:[{index:0,message:{role:"assistant",content:text},finish_reason:generatedTokens>=maxNewTokens?"length":"stop"}],usage:{prompt_tokens:promptTokenCount,completion_tokens:generatedTokens,total_tokens:promptTokenCount+generatedTokens}});
         return json({ok:true,model:manifest.modelId,text,generatedTokens,promptTokens:promptTokenCount,limited:maxNewTokens<requestedTokens,maxNewTokens});
       }catch(error){return json({ok:false,error:error?.message||String(error)},500);}
