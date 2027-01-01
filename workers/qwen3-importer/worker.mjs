@@ -92,7 +92,7 @@ export default {
     if(request.method==="GET"&&env.QWEN3_BACKEND_URL&&url.pathname==="/v1/text/health"){
       if(!env.QWEN3_BACKEND_TOKEN)return json({ok:false,ready:false,reason:"native_backend_token_missing"},503);
       try{
-        const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
+        const base=env.QWEN3_BACKEND_URL.replace(/\/$/,"");
         const r=await fetch(base+"/health",{headers:{authorization:"Bearer "+env.QWEN3_BACKEND_TOKEN}});
         const d=await r.json().catch(()=>({}));
         const ready=r.ok&&d.ok===true;
@@ -105,7 +105,7 @@ export default {
         if(env.REQUIRE_CHAT_AUTH==="true"||env.CHAT_TOKEN){if(!env.CHAT_TOKEN||request.headers.get("authorization")!=="Bearer "+env.CHAT_TOKEN)return new Response("Unauthorized",{status:401});}
         const after=Math.max(0,Number(url.searchParams.get("after")||0));
         if(!Number.isSafeInteger(after))return json({error:"invalid event cursor"},400);
-        const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
+        const base=env.QWEN3_BACKEND_URL.replace(/\/$/,"");
         const upstream=await fetch(base+"/v1/chat/jobs/"+resume[1]+"/events?after="+after,{headers:{authorization:"Bearer "+env.QWEN3_BACKEND_TOKEN}});
         return new Response(upstream.body,{status:upstream.status,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no"}});
       }
@@ -159,7 +159,7 @@ export default {
       // this browser stream. A dropped client connection therefore does not cancel
       // llama.cpp; clients can reconnect with GET /v1/jobs/{id}/events?after=N.
       if(env.QWEN3_BACKEND_URL){
-        const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
+        const base=env.QWEN3_BACKEND_URL.replace(/\/$/,"");
         if(!env.QWEN3_BACKEND_TOKEN)return json({error:"native backend token is not configured"},503);
         const backendHeaders={"content-type":"application/json","authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN};
         const jobBody={messages:body.messages||[{role:"user",content:body.prompt}],model:"Qwen3-4B",max_tokens:requestedTokens,temperature,top_p:topP,top_k:topK,stream:true};
