@@ -60,3 +60,27 @@ test("binary hidden-state requests reject wrong widths and non-finite values", a
   }));
   assert.equal(nonFinite.status, 400);
 });
+
+
+test("binary prefill batches preserve sequential positions and shard KV state", async () => {
+  const shard = new Qwen3LayerShardDO({}, { MAX_SESSIONS: "1" });
+  shard.manifest = { hiddenSize: 2, contextLength: 8, runtimeContextLength: 8 };
+  shard.load = async shardId => ({ shardId });
+  const positions = [];
+  shard.executor = { forward: ({ hidden, position, kv }) => {
+    positions.push(position);
+    kv.count = (kv.count || 0) + 1;
+    return Float32Array.from(hidden, value => value + position);
+  }};
+  const input = new Float32Array([1, 2, 3, 4]);
+  const request = new Request("https://shard/v1/layers/forward?batch=1&shardId=0&sessionId=0123456789abcdef&position=0", {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(input.buffer)
+  });
+  const response = await shard.fetch(request);
+  assert.equal(response.status, 200);
+  assert.deepEqual(positions, [0, 1]);
+  const output = new Float32Array(await response.arrayBuffer());
+  assert.deepEqual(Array.from(output), [1, 2, 4, 5]);
+  assert.equal(shard.sessions.get("0123456789abcdef").lastPosition, 1);
+  assert.equal(shard.sessions.get("0123456789abcdef").kv.count, 2);
+});
