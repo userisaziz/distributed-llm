@@ -4,7 +4,7 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 import httpx
@@ -19,10 +19,18 @@ MAX_ACTIVE = max(1, int(os.getenv("MAX_ACTIVE_JOBS", "2")))
 TASKS: dict[str, asyncio.Task] = {}
 
 
+@contextmanager
 def db():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db():
