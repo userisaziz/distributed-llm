@@ -4,13 +4,13 @@ function halfToFloat(h){
   if(exp===31)return mant?NaN:sign*Infinity;
   return sign*Math.pow(2,exp-15)*(1+mant/1024);
 }
-function scaleAt(index,s){
-  if(index<4)return s[index]&63;
-  return (s[index+4]&15)|((s[index-4]>>>6)<<4);
+function scaleAt(index,s,base=0){
+  if(index<4)return s[base+index]&63;
+  return (s[base+index+4]&15)|((s[base+index-4]>>>6)<<4);
 }
-function minAt(index,s){
-  if(index<4)return s[index+4]&63;
-  return (s[index+4]>>>4)|((s[index]>>>6)<<4);
+function minAt(index,s,base=0){
+  if(index<4)return s[base+index+4]&63;
+  return (s[base+index+4]>>>4)|((s[base+index]>>>6)<<4);
 }
 export function decodeQ4KBlock(bytes,offset=0){
   if(!(bytes instanceof Uint8Array)||!Number.isSafeInteger(offset)||offset<0||offset+144>bytes.length)throw new RangeError("invalid Q4_K block");
@@ -32,8 +32,8 @@ export function q4kMatvec({bytes,input,outputSize,inputSize}){
       const off=base+bi*144,d=halfToFloat(view.getUint16(off,true)),dm=halfToFloat(view.getUint16(off+2,true)),sc=off+4,packed=off+16,xBase=bi*256;
       for(let g=0;g<4;g++){
         const i0=g*2,i1=i0+1;
-        const s0=scaleAt(i0,bytes.subarray(sc,sc+12)),m0=minAt(i0,bytes.subarray(sc,sc+12));
-        const s1=scaleAt(i1,bytes.subarray(sc,sc+12)),m1=minAt(i1,bytes.subarray(sc,sc+12));
+        const s0=scaleAt(i0,bytes,sc),m0=minAt(i0,bytes,sc);
+        const s1=scaleAt(i1,bytes,sc),m1=minAt(i1,bytes,sc);
         const a=d*s0,b=dm*m0,c=d*s1,e=dm*m1,qBase=packed+g*32,x0=xBase+g*64;
         for(let j=0;j<32;j++){
           const q=bytes[qBase+j];
