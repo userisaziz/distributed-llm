@@ -15,18 +15,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build packed artifacts
-        run: node scripts/prepare-weights.mjs
-      - name: Install S3 client
-        run: python -m pip install --user awscli
-      - name: Upload prepared artifacts to R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
+      - name: Syntax-check and build packed artifacts
         run: |
-          aws s3 cp artifacts/weights/v1/ s3://distributed-llm-weights/lfm2.5-230m/v1/ \
-            --recursive \
-            --endpoint-url https://42f6031dde7b1a28c26aa6815192b08d.r2.cloudflarestorage.com
-          aws s3api head-object --bucket distributed-llm-weights --key lfm2.5-230m/v1/manifest.json \
-            --endpoint-url https://42f6031dde7b1a28c26aa6815192b08d.r2.cloudflarestorage.com
+          node --check scripts/prepare-weights.mjs
+          node --check scripts/validate-prepared-weights.mjs
+          node --check scripts/upload-prepared-weights.mjs
+          node scripts/prepare-weights.mjs
+          node scripts/validate-prepared-weights.mjs
+      - name: Install S3 client
+        run: npm install --no-save --no-package-lock @aws-sdk/client-s3
+      - name: Upload and verify prepared artifacts in R2
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ACCOUNT_ID: "42f6031dde7b1a28c26aa6815192b08d"
+          R2_BUCKET: distributed-llm-weights
+        run: node scripts/upload-prepared-weights.mjs
