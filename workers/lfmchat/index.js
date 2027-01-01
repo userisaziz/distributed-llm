@@ -99,10 +99,7 @@ export default {
         const ids = await env.TOK.get(env.TOK.idFromName(tokId), { locationHint: region }).benchmarkPrompt(tokens);
         if (ids.length !== tokens) throw new Error("tokenizer returned " + ids.length + " tokens, expected " + tokens);
         const a = env.A.get(env.A.idFromName(aId), { locationHint: region });
-        const promptHash = ids.reduce((h, id) => Math.imul(h ^ id, 16777619) >>> 0, 2166136261);
-        console.log("benchmark dispatch", { tokens, region, session, aId, tokId, promptTokens: ids.length, promptHash });
         const response = await a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session }) });
-        console.log("benchmark response", { tokens, region, status: response.status, hasBody: !!response.body });
         if (!response.body) return new Response("generation response body missing", { status: 502 });
         const reader = response.body.getReader();
         let firstChunk = true;
@@ -111,12 +108,10 @@ export default {
             try {
               const { done, value } = await reader.read();
               if (done) {
-                console.log("benchmark stream complete", { tokens, region, session });
                 controller.close();
                 return;
               }
               if (firstChunk) {
-                console.log("benchmark first chunk", { tokens, region, session, bytes: value.byteLength });
                 firstChunk = false;
               }
               controller.enqueue(value);
