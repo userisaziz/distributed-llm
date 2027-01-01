@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import kernel from "./m.wasm";
 import kernel2 from "./n.wasm";
+import { f16 } from "./half.mjs";
 function rms(x, w) {
   let s = 0;
   for (let i = 0; i < x.length; i++) s += x[i] * x[i];
