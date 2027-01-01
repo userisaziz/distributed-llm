@@ -168,14 +168,16 @@ export class Tokenizer extends DurableObject {
     const prefix = [id("<|startoftext|>"), id("<|im_start|>"), ...this.encode("user\\n")];
     const suffix = [id("<|im_end|>"), ...this.encode("\\n"), id("<|im_start|>"), ...this.encode("assistant\\n")];
     const slots = target - prefix.length - suffix.length;
-    let content = this.encode("Hi.");
-    if (slots < content.length) content = this.encode("Hi");
-    if (slots < content.length) throw new Error("benchmark target shorter than chat template");
-    const filler = this.encode(" Please answer briefly.");
+    let instruction = this.encode("Hi. Reply in one short sentence.");
+    if (slots < instruction.length) instruction = this.encode("Hi.");
+    if (slots < instruction.length) throw new Error("benchmark target shorter than chat template");
+    const filler = this.encode("Context. ");
     if (!filler.length) throw new Error("benchmark filler tokenization returned no tokens");
-    while (content.length < slots) {
-      content.push(...filler.slice(0, Math.min(filler.length, slots - content.length)));
+    const content = [];
+    while (content.length + instruction.length < slots) {
+      content.push(...filler.slice(0, Math.min(filler.length, slots - content.length - instruction.length)));
     }
+    content.push(...instruction);
     return [...prefix, ...content, ...suffix];
   }
   async report(msg) {
