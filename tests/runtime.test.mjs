@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { assertManifest, validateManifest } from "../runtime/model-manifest.mjs";
 import { getArchitecture, listArchitectures } from "../runtime/architectures/registry.mjs";
 import "../runtime/architectures/qwen3.mjs";
+import "../runtime/architectures/llama-family.mjs";
 import { estimateKvBytes, planCapacity, planLayerShards } from "../runtime/planner.mjs";
 import { ModelScheduler } from "../runtime/scheduler.mjs";
 import { SessionStore } from "../runtime/session-store.mjs";
@@ -52,4 +53,13 @@ test("session store requires atomic create and isolates opaque IDs", async () =>
   assert.equal((await store.get("session_user_0001")).kvRef,"kv-a");
   await assert.rejects(store.create("session_user_0001",{model:"other"}),/already exists/);
   await assert.rejects(store.get("bad"),/invalid session id/);
+});
+
+test("Llama-family adapters validate common GQA model dimensions",()=>{
+  const base={architecture:"llama",dimensions:{layers:2,hiddenSize:8,attentionHeads:4,kvHeads:2,headDim:2,intermediateSize:16,vocabSize:32}};
+  const llama=getArchitecture("llama");
+  assert.deepEqual(llama.validate(base),{groupedQueryAttention:true,queryGroups:2,queryProjectionSize:8,kvProjectionSize:4});
+  assert.equal(llama.planLayer(0,{...base,contextLength:128})[3].op,"causal_attention");
+  assert.ok(getArchitecture("mistral").planLayer(0,{...base,architecture:"mistral",slidingWindow:4096})[3].window===4096);
+  assert.ok(getArchitecture("qwen2"));
 });
