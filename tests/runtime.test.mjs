@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { assertManifest, validateManifest } from "../runtime/model-manifest.mjs";
+import { getArchitecture, listArchitectures } from "../runtime/architectures/registry.mjs";
+import "../runtime/architectures/qwen3.mjs";
+import { estimateKvBytes, planCapacity, planLayerShards } from "../runtime/planner.mjs";
+import { ModelScheduler } from "../runtime/scheduler.mjs";
+import { parseChatCompletionRequest } from "../runtime/api/openai-compatible.mjs";
+const qwen = JSON.parse(await readFile(new URL("../examples/qwen3-4b-q4km.manifest.json", import.meta.url)));
+test("Qwen3 example manifest validates and adapter plans GQA", () => {
+  assert.deepEqual(validateManifest(qwen), []);
+  assert.equal(assertManifest(qwen).modelId, "Qwen3-4B-Q4_K_M");
+  assert.deepEqual(getArchitecture("qwen3").validate(qwen), { groupedQueryAttention: true, queryGroups: 4 });
+  assert.equal(getArchitecture("qwen3").planLayer(0, qwen)[2].op, "rope");
+  assert.deepEqual(listArchitectures(), ["qwen3"]);
+});
+test("manifest rejects invalid GQA dimensions", () => { const bad = structuredClone(qwen); bad.dimensions.kvHeads = 7; assert.ok(validateManifest(bad).some(x => x.includes("divisible"))); });
+test("KV estimator and memory capacity planner", () => {
+  assert.equal(estimateKvBytes({ layers:36, kvHeads:8, headDim:128, contextTokens:512 }), 75_497_472);
+  const p = planCapacity({ isolateBytes:128*1024*1024, shardWeightBytes:50*1024*1024, runtimeReserveBytes:16*1024*1024, perSessionKvBytes:10*1024*1024 });
+  assert.equal(p.maxResidentSessions, 6);
+});
+test("layer planner respects shard memory budget", () => {
+  const p = planLayerShards({ layers:36, shardCount:2, layerBytes:20, maxShardBytes:200 });
+  assert.equal(p.shardCount, 4); assert.ok(p.shards.every(s => s.estimatedBytes <= 200));
+});
+test("scheduler enforces active and queued bounds", async () => {
+  const s = new ModelScheduler({ maxActive:1, maxQueued:1 }), release1 = await s.acquire(), second = s.acquire();
+  await assert.rejects(s.acquire(), e => e.status === 429);
+  release1(); const release2 = await second; assert.equal(s.stats.active, 1); release2(); assert.equal(s.stats.active, 0);
+});
+test("scheduler removes cancelled queued requests", async () => {
+  const s = new ModelScheduler({ maxActive:1, maxQueued:2 }), release = await s.acquire(), controller = new AbortController(), queued = s.acquire({ signal:controller.signal });
+  controller.abort(); await assert.rejects(queued, e => e.name === "AbortError"); assert.equal(s.stats.queued, 0); release();
+});
+test("OpenAI request parser normalizes request shape", () => {
+  const r = parseChatCompletionRequest({ model:"qwen", messages:[{role:"user",content:"hi"}], max_tokens:32, stream:true });
+  assert.equal(r.maxTokens,32); assert.equal(r.stream,true); assert.throws(() => parseChatCompletionRequest({model:"qwen",messages:[]}));
+});
