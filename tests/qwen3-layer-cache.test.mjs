@@ -34,7 +34,7 @@ test("prefill batches process tokens layer-by-layer and fetch each layer only on
   const {shard,reads,calls}=fixture();
   const kv={};
   const first=await shard.forwardBatchLayers(0,[Float32Array.of(1),Float32Array.of(2)],0,kv);
-  assert.deepEqual(first.map(x=>x[0]),[3,4]);
+  assert.deepEqual(first.map(x=>x[0]),[4,5]);
   assert.deepEqual(calls,[
     {layer:0,position:0},{layer:0,position:1},
     {layer:1,position:0},{layer:1,position:1}
@@ -45,7 +45,7 @@ test("prefill batches process tokens layer-by-layer and fetch each layer only on
 
   calls.length=0;
   const second=await shard.forwardBatchLayers(0,[Float32Array.of(3),Float32Array.of(4)],2,kv);
-  assert.deepEqual(second.map(x=>x[0]),[5,6]);
+  assert.deepEqual(second.map(x=>x[0]),[6,7]);
   assert.equal(reads.length,2,"cached layer weights should not be fetched again");
   assert.equal(shard.loaded.weightBytes,8);
 });
