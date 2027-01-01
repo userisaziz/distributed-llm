@@ -154,13 +154,9 @@ export class Shard extends DurableObject {
     const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
     const b = this.env.B.get(this.env.B.idFromName(bName), { locationHint: region });
     this.reset();
-    let last = null;
-    for (let at = 0; at < ids.length; at += 64) {
-      const n = Math.min(64, ids.length - at), buf = new ArrayBuffer(n * 4096), view = new Float32Array(buf);
-      for (let i = 0; i < n; i++) view.set(this.layers(this.embed(ids[at + i]), at + i), i * 1024);
-      last = await b.prefillBuf(buf, n, at);
-    }
-    return last;
+    const buf = new ArrayBuffer(ids.length * 4096), view = new Float32Array(buf);
+    for (let i = 0; i < ids.length; i++) view.set(this.layers(this.embed(ids[i]), i), i * 1024);
+    return await b.prefillBuf(buf, ids.length, 0);
   }
   async step(id, pos, wantLogits, region = "weur", session = null) {
     if (pos === 0) this.reset();
