@@ -21,10 +21,18 @@ export default {
       await env.WEIGHTS.put(key,JSON.stringify(state),{httpMetadata:{contentType:"application/json"}});
       return;
     }
+    const globalResponse=await stub.fetch("https://qwen3-importer/import/globals/next",{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
+    const globalData=await globalResponse.json();
+    if(!globalResponse.ok)throw new Error("Qwen3 global import failed: "+JSON.stringify(globalData));
+    if(!globalData.done){
+      state={...state,phase:"globals",globalImported:globalData.imported,globalTotal:globalData.total,updatedAt:new Date().toISOString()};
+      await env.WEIGHTS.put(key,JSON.stringify(state),{httpMetadata:{contentType:"application/json"}});
+      return;
+    }
     const response=await stub.fetch("https://qwen3-importer/import/finalize",{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
     const data=await response.json();
     if(!response.ok)throw new Error("Qwen3 manifest finalization failed: "+JSON.stringify(data));
-    state={...state,done:true,finalizedAt:new Date().toISOString(),manifest:data};
+    state={...state,done:true,phase:"complete",finalizedAt:new Date().toISOString(),manifest:data};
     await env.WEIGHTS.put(key,JSON.stringify(state),{httpMetadata:{contentType:"application/json"}});
   },
   async fetch(request,env){
@@ -41,6 +49,7 @@ export default {
         }
         return json({ok:true,importedLayers:results.length,totalTensorBytes:results.reduce((n,x)=>n+x.weightBytes,0),results});
       }
+      if(request.method==="POST"&&url.pathname==="/admin/import/globals/next")return stub.fetch("https://qwen3-importer/import/globals/next",{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
       if(request.method==="POST"&&url.pathname==="/admin/finalize")return stub.fetch("https://qwen3-importer/import/finalize",{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
       const match=url.pathname.match(/^\/admin\/import\/layer\/(\d+)$/);
       if(request.method==="POST"&&match)return stub.fetch("https://qwen3-importer/import/layer/"+match[1],{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
