@@ -3,7 +3,7 @@ import { Qwen3CheckpointImporterDO } from "./index.mjs";
 import {Qwen3Tokenizer} from "../../runtime/tokenization/qwen3-tokenizer.mjs";
 import {Qwen3TextRuntime} from "../../runtime/distributed/qwen3-text-runtime.mjs";
 import {formatQwen3Chat} from "../../runtime/distributed/qwen3-chat-template.mjs";
-import {Qwen3EmbeddingStore,decodeVectorTensor,rmsNorm,projectVocabulary} from "../../runtime/distributed/qwen3-output.mjs";
+import {Qwen3EmbeddingStore,decodeVectorTensor,rmsNorm} from "../../runtime/distributed/qwen3-output.mjs";
 export { Qwen3LayerShardDO, Qwen3CheckpointImporterDO };
 
 const json=(data,status=200)=>Response.json(data,{status});
@@ -193,7 +193,25 @@ export default {
           return current;
         },
         finalNorm:hidden=>rmsNorm(hidden,outputNorm,manifest.rmsNormEpsilon),
-        projectLogits:hidden=>{currentStage="output_projection";currentShard=null;return projectVocabulary({bucket:env.WEIGHTS,chunks:manifest.outputHead.chunks,hidden,hiddenSize:manifest.hiddenSize,vocabSize:manifest.dimensions.vocabSize,concurrency:2});}
+        projectLogits:async hidden=>{
+          currentStage="output_projection";currentShard=null;
+          const chunks=manifest.outputHead.chunks;
+          if(!Array.isArray(chunks)||!chunks.length||chunks.length>manifest.shards.length)throw new Error("output-head chunk count must be between 1 and the shard count");
+          const input=new Uint8Array(hidden.length*4),inputView=new DataView(input.buffer);
+          for(let i=0;i<hidden.length;i++)inputView.setFloat32(i*4,hidden[i],true);
+          const pieces=await Promise.all(chunks.map(async(chunk,index)=>{
+            const response=await shard(env,index).fetch("https://qwen3-shard/v1/output/project?chunkIndex="+index,{method:"POST",headers:{"content-type":"application/octet-stream"},body:input.slice(),signal:abortController.signal});
+            if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("output projection chunk "+index+": "+(detail.error||"distributed projection failed ("+response.status+")"));}
+            const bytes=new Uint8Array(await response.arrayBuffer());
+            if(bytes.byteLength!==chunk.rowCount*4)throw new Error("output projection chunk "+index+" returned an invalid logits length");
+            const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),values=new Float32Array(chunk.rowCount);
+            for(let i=0;i<values.length;i++)values[i]=view.getFloat32(i*4,true);
+            return {chunk,values};
+          }));
+          const logits=new Float32Array(manifest.dimensions.vocabSize);
+          for(const piece of pieces)logits.set(piece.values,piece.chunk.firstToken);
+          return logits;
+        }
       });
       const generation={messages:body.messages,prompt:body.prompt,maxNewTokens,maxContextLength:manifest.runtimeContextLength,temperature,topK,topP,sessionId,signal:abortController.signal};
       if(body.stream===true){
