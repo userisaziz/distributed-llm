@@ -14,7 +14,7 @@ function buildByteMap() {
 }
 const BYTE_ENCODER=buildByteMap();
 for(const [byte,char] of BYTE_ENCODER){encoder.set(byte,char);decoder.set(char.codePointAt(0),byte);}
-const PRETOKEN=/(?:'(?:s|t|re|ve|m|ll|d)| ?\p{L}+| ?\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\\S)|\s+)/giu;
+const PRETOKEN=/(?:'(?:s|t|re|ve|m|ll|d)| ?\p{L}+| ?\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)/giu;
 const utf8=new TextEncoder();
 const utf8Decoder=new TextDecoder("utf-8",{fatal:false});
 function toByteAlphabet(text){let out="";for(const b of utf8.encode(text))out+=encoder.get(b);return out;}
