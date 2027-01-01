@@ -188,8 +188,13 @@ export class Shard extends DurableObject {
       try {
         await this.load();
         const logits = this.head(await this.promptBatch(ids, region, session));
-        let firstToken = 0;
-        for (let i = 1; i < logits.length; i++) if (logits[i] > logits[firstToken]) firstToken = i;
+        const seen = new Set(ids);
+        let firstToken = 0, bestScore = -Infinity;
+        for (let i = 0; i < logits.length; i++) {
+          let score = logits[i];
+          if (seen.has(i)) score = score > 0 ? score / 1.05 : score * 1.05;
+          if (score > bestScore) { bestScore = score; firstToken = i; }
+        }
         const decodeLogits = this.head(await this.step(firstToken, ids.length, true, region, session));
         this.busy = 0;
         return Response.json({ logits: Array.from(logits), first_token: firstToken, decode_logits: Array.from(decodeLogits) });
