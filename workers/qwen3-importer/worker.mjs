@@ -147,7 +147,8 @@ export default {
         if(!Number.isSafeInteger(after))return json({error:"invalid event cursor"},400);
         const base=env.QWEN3_BACKEND_URL.replace(/\/$/,"");
         const upstream=await fetch(base+"/v1/chat/jobs/"+resume[1]+"/events?after="+after,{headers:{authorization:"Bearer "+env.QWEN3_BACKEND_TOKEN}});
-        return new Response(upstream.body,{status:upstream.status,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no"}});
+        if(!upstream.ok||!upstream.body)return json({error:"could not resume native inference job"},upstream.status||502);
+        return nativeJobStream(upstream,resume[1],"Qwen3-4B",false);
       }
     }
     if(request.method==="GET"&&url.pathname==="/v1/text/health"){
@@ -218,27 +219,8 @@ export default {
           if(openAI)return json({id:completionId,object:"chat.completion",created,model:modelName,choices:[{index:0,message:{role:"assistant",content:text},finish_reason:"stop"}]});
           return json({ok:true,model:modelName,text,job_id:jobId});
         }
-        const encoder=new TextEncoder();
-        const stream=new ReadableStream({
-          start(controller){
-            let closed=false,heartbeat=setInterval(()=>{if(!closed)try{controller.enqueue(encoder.encode("data: "+JSON.stringify({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[],ping:true})+"\\n\\n"));}catch{}},10000);
-            const emit=value=>{if(!closed)controller.enqueue(encoder.encode("data: "+JSON.stringify(value)+"\\n\\n"));};
-            (async()=>{
-              emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{role:"assistant"},finish_reason:null}]});
-              const reader=upstream.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false;
-              while(!finished){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});const events=buffer.split(/\r?\n\r?\n/);buffer=events.pop();for(const event of events){let seq=null,item=null;for(const line of event.split(/\r?\n/)){if(line.startsWith("id:"))seq=Number(line.slice(3).trim());if(line.startsWith("data:"))item=JSON.parse(line.slice(5).trim());}if(!item)continue;
-                if(item.type==="delta")emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{content:item.content},finish_reason:null}]});
-                else if(item.type==="finish")emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{},finish_reason:item.reason||"stop"}]});
-                else if(item.type==="error"){emit({error:{message:item.message||"native generation failed",type:"server_error",request_id:jobId}});finished=true;}
-                else if(item.type==="done"){finished=true;}
-              }}
-              if(!closed){controller.enqueue(encoder.encode("data: [DONE]\\n\\n"));controller.close();closed=true;}
-            })().catch(error=>{try{emit({error:{message:error?.message||String(error),type:"server_error",request_id:jobId}});controller.enqueue(encoder.encode("data: [DONE]\\n\\n"));controller.close();}catch{}closed=true;}).finally(()=>clearInterval(heartbeat));
-          },
-          // Deliberately do not cancel the backend job when the browser disconnects.
-          cancel(){ }
-        });
-        return new Response(stream,{headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no","x-request-id":jobId,"x-job-id":jobId,"access-control-expose-headers":"x-request-id,x-job-id"}});
+        return nativeJobStream(upstream,jobId,modelName,true);
+
       }
       const manifestKey=env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json",manifestObj=await env.WEIGHTS.get(manifestKey);
       if(!manifestObj)return json({error:"Qwen3 manifest is not finalized"},503);
