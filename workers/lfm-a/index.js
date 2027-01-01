@@ -180,12 +180,18 @@ export class Shard extends DurableObject {
   }
   async step(id, pos, wantLogits, region = "weur", session = null) {
     if (pos === 0) this.reset();
+    if (this.env.DEBUG_STATE_LOGS === "enabled") {
+      this.instanceId ||= crypto.randomUUID();
+      console.log("A_STEP_STATE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", pos, region, session, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    }
     let h = this.layers(this.embed(id), pos);
     const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
     const b = this.env.B.get(this.env.B.idFromName(bName), { locationHint: region });
     h = await b.run(h, pos);
     if (!wantLogits) return null;
-    return this.head(h);
+    const logits = this.head(h);
+    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("A_STEP_DONE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", pos, region, session });
+    return logits;
   }
   head(h) {
     return this.mv(this.t.output, rms(h, this.t["token_embd_norm.weight"]));
@@ -218,6 +224,12 @@ export class Shard extends DurableObject {
     }
     if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy with another reply, try again shortly.", { status: 503 });
     this.busy = Date.now();
+    this.instanceId ||= crypto.randomUUID();
+    let releaseA = null, releasedA = false;
+    const aLease = new Promise(resolve => { releaseA = resolve; });
+    if (this.ctx?.waitUntil) this.ctx.waitUntil(aLease);
+    const finishA = () => { if (!releasedA) { releasedA = true; releaseA?.(); } };
+    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("A_FETCH_START", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", region, session, inputTokens: ids.length });
     const enc = new TextEncoder(), dec = new TextDecoder();
     const chars = [], bytes = new Map();
     let extra = 0;
@@ -248,16 +260,20 @@ export class Shard extends DurableObject {
           if (stop || made >= max || pos >= MAXPOS) {
             const secs = (Date.now() - started) / 1000;
             c.enqueue(enc.encode("\n[" + made + " tokens" + (secs > 0 ? ", " + (made / secs).toFixed(1) + " tok/s" : "") + "]"));
-              this.busy = 0; c.close(); return;
+              this.busy = 0; finishA();
+              if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("A_FETCH_DONE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", region, session, made });
+              c.close(); return;
           }
           this.busy = Date.now();
           logits = await this.step(best, pos++, true, region, session);
         } catch (e) {
           console.error("generation stream failed", e, { made, pos, max, region, session });
-          this.busy = 0; c.enqueue(enc.encode("\nError: " + e.message)); c.close();
+          this.busy = 0; finishA();
+          if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("A_FETCH_ERROR", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", region, session, made, pos, error: e.message });
+          c.enqueue(enc.encode("\nError: " + e.message)); c.close();
         }
       },
-      cancel: () => { this.busy = 0; },
+      cancel: () => { this.busy = 0; finishA(); },
     });
     return new Response(stream, { headers: { "content-type": "text/plain; charset=utf-8" } });
   }
