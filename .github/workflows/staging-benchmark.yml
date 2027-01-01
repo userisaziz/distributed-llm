@@ -92,7 +92,7 @@ jobs:
           }
           const decodeFailures = [];
           for (const [key, pair] of byContext) {
-            const normalize = value => String(value || '').replace(/\\n\\[\\d+ tokens(?:, [\\d.]+ tok\\/s)?\\]\\s*$/, '');
+            const normalize = value => String(value || '').replace(/\n\[\d+ tokens(?:, [\d.]+ tok\/s)?\]\s*$/, '');
             const cold = normalize(pair.cold?.output);
             const warm = normalize(pair.warm?.output);
             const identical = !!pair.cold && !!pair.warm && cold === warm &&
