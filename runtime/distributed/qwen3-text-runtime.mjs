@@ -1,10 +1,10 @@
 import {sampleLogits} from "./qwen3-sampling.mjs";
 import {formatQwen3Chat} from "./qwen3-chat-template.mjs";
 export class Qwen3TextRuntime {
-  constructor({tokenizer,embedToken,forwardLayers,projectLogits,finalNorm,defaults={}}){
+  constructor({tokenizer,embedToken,forwardLayers,prefillLayers=null,projectLogits,finalNorm,defaults={}}){
     for(const [name,fn] of Object.entries({embedToken,forwardLayers,projectLogits,finalNorm}))if(typeof fn!=="function")throw new TypeError(name+" callback is required");
     if(!tokenizer||typeof tokenizer.encode!=="function"||typeof tokenizer.decode!=="function")throw new TypeError("Qwen3 tokenizer is required");
-    this.tokenizer=tokenizer;this.embedToken=embedToken;this.forwardLayers=forwardLayers;this.prefillLayers=defaults.prefillLayers||null;this.projectLogits=projectLogits;this.finalNorm=finalNorm;this.defaults=defaults;
+    this.tokenizer=tokenizer;this.embedToken=embedToken;this.forwardLayers=forwardLayers;this.prefillLayers=prefillLayers||defaults.prefillLayers||null;this.projectLogits=projectLogits;this.finalNorm=finalNorm;this.defaults=defaults;
   }
   async *generate({messages,prompt,maxNewTokens=128,maxContextLength=4096,temperature=0,topK=0,topP=1,stopTokenIds=[],sessionId,signal}={}){
     if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>4096)throw new RangeError("maxNewTokens must be between 1 and 4096");
