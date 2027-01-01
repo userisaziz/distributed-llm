@@ -13,18 +13,33 @@
       "script_name": "lfm-b",
       "namespace_id": "3ee083b2ea4a44668842bc724b7d6ff9"
     },
-    { "type": "plain_text", "name": "ROLE", "text": "A" },
+    {
+      "type": "plain_text",
+      "name": "ROLE",
+      "text": "A"
+    },
     {
       "type": "durable_object_namespace",
       "name": "SELF",
       "class_name": "Shard",
       "namespace_id": "d1c06542858a413988d3948e1099b399"
+    },
+    {
+      "type": "r2_bucket",
+      "name": "WEIGHTS",
+      "bucket_name": "distributed-llm-weights"
     }
   ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
-    "logs": { "enabled": true, "persist": true, "invocation_logs": true },
-    "traces": { "enabled": false }
+    "logs": {
+      "enabled": true,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
   }
 }
