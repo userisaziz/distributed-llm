@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
 concurrency:
-  group: qwen3-staging-live-stream-layer-cache-v4
+  group: qwen3-staging-live-stream-sse-heartbeat-v5
   cancel-in-progress: false
 jobs:
   live-stream:
@@ -27,7 +27,7 @@ jobs:
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               messages: [{ role: 'user', content: 'Hi' }],
-              max_new_tokens: 8,
+              max_new_tokens: 2,
               temperature: 0,
               stream: true
             }),
@@ -40,7 +40,7 @@ jobs:
           const requestId = response.headers.get('x-request-id') || 'unknown';
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
-          let buffer = '', output = '', firstTokenMs = null, terminal = false;
+          let buffer = '', output = '', firstTokenMs = null, terminal = false, heartbeatCount = 0;
           while (!terminal) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -54,6 +54,7 @@ jobs:
               if (data === '[DONE]') { terminal = true; break; }
               const chunk = JSON.parse(data);
               if (chunk.error) throw new Error('Qwen3 stream error: ' + JSON.stringify(chunk.error));
+              if (chunk.ping) { heartbeatCount++; continue; }
               const delta = chunk.choices?.[0]?.delta?.content;
               if (delta) {
                 if (firstTokenMs === null) firstTokenMs = performance.now() - started;
@@ -62,8 +63,9 @@ jobs:
             }
           }
           const elapsed = performance.now() - started;
-          console.log(JSON.stringify({ requestId, output, firstTokenMs, elapsedMs: elapsed, terminal }));
+          console.log(JSON.stringify({ requestId, output, firstTokenMs, elapsedMs: elapsed, heartbeatCount, terminal }));
           if (!terminal) throw new Error('Qwen3 stream ended without [DONE]');
           if (!output.trim()) throw new Error('Qwen3 stream completed without generated text');
+          if (heartbeatCount < 10) throw new Error('Expected at least 10 SSE data heartbeats during slow prefill; got ' + heartbeatCount);
           console.log('QWEN3_STAGING_STREAM_PASS');
           NODE
