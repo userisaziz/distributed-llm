@@ -74,13 +74,17 @@ export class Shard extends DurableObject {
       if (!tok) throw new Error("prepared tokenizer missing");
       this.tokens = (await tok.json()).tokens;
     }
-    this.k = k; this.e = e; this.u = u; this.t = t; this.a = { X, Q, S, Y }; this.lo = A ? 0 : 4; this.hi = A ? 4 : 14; this.embAt = embAt;
+    this.k = k; this.e = e; this.u = u; this.t = t; this.a = { X, Q, S, Y, T }; this.lo = A ? 0 : 4; this.hi = A ? 4 : 14; this.embAt = embAt;
     this.reset();
   }
   reset() { this.conv = {}; this.kv = {}; }
   mv(m, x) {
-    const { X, Q, S, Y } = this.a, buf = this.e.memory.buffer;
+    const { X, Q, S, Y, T } = this.a, buf = this.e.memory.buffer;
     new Float32Array(buf, X, m.cols).set(x);
+    new Uint8Array(buf, Q, 2560).fill(0);
+    new Uint8Array(buf, S, 640).fill(0);
+    new Uint8Array(buf, T, 8192).fill(0);
+    new Float32Array(buf, Y, m.rows).fill(0);
     this.e.quant(X, Q, S, m.cols);
     this.k.matvec(m.ptr, Q, S, Y, m.rows, m.cols);
     return new Float32Array(buf, Y, m.rows).slice();
