@@ -26,18 +26,26 @@ export class Qwen3TextRuntime {
     if(this.tokenizer.eosTokenId!==undefined)stop.add(this.tokenizer.eosTokenId);
     const options={...this.defaults,temperature,topK,topP};
     const generated=[];let decoded="";
+    const incremental=this.tokenizer.createDecoder?.();
     for(let i=0;i<maxNewTokens;i++){
       if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
       const id=sampleLogits(logits,options);
-      if(stop.has(id))return;
+      if(stop.has(id)){
+        const tail=incremental?.finish();
+        if(tail)yield {tokenId:id,text:tail,index:i};
+        return;
+      }
       generated.push(id);
-      const full=this.tokenizer.decode(generated);
-      const delta=full.slice(decoded.length);decoded=full;
+      let delta;
+      if(incremental)delta=incremental.push(id);
+      else{const full=this.tokenizer.decode(generated);delta=full.slice(decoded.length);decoded=full;}
       yield {tokenId:id,text:delta,index:i};
       if(i===maxNewTokens-1)continue;
       const embedding=await this.embedToken(id);
       const hidden=await this.forwardLayers(embedding,{position:promptIds.length+i,kv,sessionId});
       logits=await this.projectLogits(await this.finalNorm(hidden));
     }
+    const tail=incremental?.finish();
+    if(tail)yield {tokenId:null,text:tail,index:generated.length};
   }
 }
