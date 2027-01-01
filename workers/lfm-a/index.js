@@ -96,49 +96,54 @@ export class Shard extends DurableObject {
   }
   async init() {
     const A = this.env.ROLE === "A";
-    let head = await (await range(0, 3145727)).arrayBuffer();
-    const { tensors, tokens, dataStart } = parse(head, A);
-    head = null;
-    const lo = A ? 0 : 4, hi = A ? 4 : 14;
-    const mine = tensors.filter((t) => { const m = t.name.match(/^blk\.(\d+)\./); return m ? +m[1] >= lo && +m[1] < hi : A && t.name === "token_embd_norm.weight"; });
-    const bytesOf = (t) => { const n = t.dims.reduce((a, c) => a * c, 1); return t.type === 2 ? (n / 32) * 18 : n * 4; };
+    const root = "lfm2.5-230m/v1/";
+    const manifestObject = await this.env.WEIGHTS.get(root + "manifest.json");
+    if (!manifestObject) throw new Error("prepared weights manifest missing");
+    const manifest = await manifestObject.json();
+    if (manifest.schema !== 1 || manifest.model !== "LFM2.5-230M-QAD-Q4_0") throw new Error("unsupported prepared weights manifest");
+    const shard = manifest.shards[A ? "a" : "b"];
+    if (!shard || !Array.isArray(shard.groups)) throw new Error("prepared shard manifest missing");
     const e = new WebAssembly.Instance(kernel).exports;
     const base = e.memory.buffer.byteLength;
     let top = base;
     const alloc = (n) => { const at = top; top += Math.ceil(n / 16) * 16; return at; };
-    const groups = [];
-    for (const t of mine.sort((a, b) => a.offset - b.offset)) {
-      const end = t.offset + bytesOf(t), g = groups[groups.length - 1];
-      if (g && t.offset - g.end < 1000000) { g.end = end; g.list.push(t); } else groups.push({ start: t.offset, end, list: [t] });
-    }
-    for (const g of groups) g.at = alloc(g.end - g.start);
-    const embAt = A ? alloc(65536 * 32 * 18) : 0;
+    for (const g of shard.groups) g.at = alloc(g.length);
+    const embAt = A ? alloc(shard.embedding.length) : 0;
     const X = alloc(2560 * 4), Q = alloc(2560), S = alloc(640), Y = alloc(65536 * 4), T = alloc(8192);
-    e.memory.grow(Math.ceil((top - base) / 65536));
+    e.memory.grow(Math.ceil(Math.max(0, top - base) / 65536));
     const u = new Uint8Array(e.memory.buffer);
     const k = new WebAssembly.Instance(kernel2, { env: { memory: e.memory } }).exports;
     const t = {};
-    for (const g of groups) {
-      const reader = (await range(dataStart + g.start, dataStart + g.end - 1)).body.getReader();
+    const copyRange = async (key, offset, length, dest) => {
+      const obj = await this.env.WEIGHTS.get(key, { range: { offset, length } });
+      if (!obj) throw new Error("prepared weight object missing: " + key);
+      const reader = obj.body.getReader();
       let pos = 0;
-      for (;;) { const { done, value } = await reader.read(); if (done) break; u.set(value, g.at + pos); pos += value.length; }
-      if (pos !== g.end - g.start) throw new Error("short download");
-      for (const x of g.list) {
-        const at = g.at + x.offset - g.start;
-        if (x.type === 2) k.repack(at, x.dims[1], x.dims[0], T);
-        t[x.name] = x.type === 2 ? { ptr: at, cols: x.dims[0], rows: x.dims[1] } : new Float32Array(e.memory.buffer.slice(at, at + bytesOf(x)));
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (pos + value.length > length) throw new Error("oversized prepared weight range");
+        u.set(value, dest + pos); pos += value.length;
+      }
+      if (pos !== length) throw new Error("short prepared weight range: " + key);
+    };
+    for (const g of shard.groups) {
+      await copyRange(shard.key, g.offset, g.length, g.at);
+      for (const x of g.tensors) {
+        const at = g.at + x.offset;
+        if (x.kind === "q4") t[x.name] = { ptr: at, cols: x.cols, rows: x.rows };
+        else if (x.kind === "f32") t[x.name] = new Float32Array(e.memory.buffer.slice(at, at + x.length));
+        else throw new Error("unknown prepared tensor kind: " + x.kind);
       }
     }
     if (A) {
-      const em = tensors.find((x) => x.name === "token_embd.weight");
-      if (em.type !== 14) throw new Error("unexpected embedding type " + em.type);
-      const blocks = 65536 * 4;
-      await embedToQ4(await range(dataStart + em.offset, dataStart + em.offset + blocks * 210 - 1), u, embAt, blocks);
-      k.repack(embAt, 65536, 1024, T);
-      t.output = { ptr: embAt, cols: 1024, rows: 65536 };
-      this.tokens = tokens;
+      await copyRange(shard.key, shard.embedding.offset, shard.embedding.length, embAt);
+      t.output = { ptr: embAt, cols: shard.embedding.cols, rows: shard.embedding.rows };
+      const tok = await this.env.WEIGHTS.get(root + "tokenizer.json");
+      if (!tok) throw new Error("prepared tokenizer missing");
+      this.tokens = (await tok.json()).tokens;
     }
-    this.k = k; this.e = e; this.u = u; this.t = t; this.a = { X, Q, S, Y }; this.lo = lo; this.hi = hi; this.embAt = embAt;
+    this.k = k; this.e = e; this.u = u; this.t = t; this.a = { X, Q, S, Y }; this.lo = A ? 0 : 4; this.hi = A ? 4 : 14; this.embAt = embAt;
     this.reset();
   }
   reset() { this.conv = {}; this.kv = {}; }
