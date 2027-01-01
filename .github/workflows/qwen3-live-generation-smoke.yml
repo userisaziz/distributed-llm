@@ -23,7 +23,7 @@ concurrency:
 jobs:
   live-generation:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,5 +32,5 @@ jobs:
       - name: Verify real Qwen3 text generation on staging
         env:
           QWEN3_STAGING_URL: https://qwen3-4b-shards-staging.azizadnan370.workers.dev
-          QWEN3_GENERATION_ATTEMPTS: "3"
+          QWEN3_GENERATION_ATTEMPTS: "1"
         run: node scripts/qwen3-live-generation-smoke.mjs
