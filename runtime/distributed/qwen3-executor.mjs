@@ -1,4 +1,6 @@
-import { decodeQ4KBlock, q4kMatvec, q6kMatvec } from "./q4k-matvec.mjs";
+import { q4kMatvec, q6kMatvec } from "./q4k-matvec.mjs";
+const bf16Buffer=new ArrayBuffer(4),bf16View=new DataView(bf16Buffer);
+function bf16(h){bf16View.setUint32(0,h<<16,true);return bf16View.getFloat32(0,true);}
 
 function f16(h){const sign=(h&0x8000)?-1:1,e=(h>>>10)&31,m=h&1023;if(e===0)return sign*Math.pow(2,-14)*(m/1024);if(e===31)return m?NaN:sign*Infinity;return sign*Math.pow(2,e-15)*(1+m/1024);}
 function f32(bytes,offset){return new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getFloat32(offset,true);}
@@ -6,7 +8,7 @@ function readVector(t){
   if(!t||!Array.isArray(t.shape)||t.shape.length!==1)throw new Error("expected vector tensor");
   const n=t.shape[0],b=t.bytes;
   if(t.dtype==="F32"){if(b.length!==n*4)throw new Error("F32 vector length mismatch");const out=new Float32Array(n);for(let i=0;i<n;i++)out[i]=f32(b,i*4);return out;}
-  if(t.dtype==="F16"||t.dtype==="BF16"){if(b.length!==n*2)throw new Error(t.dtype+" vector length mismatch");const v=new DataView(b.buffer,b.byteOffset,b.byteLength),out=new Float32Array(n);for(let i=0;i<n;i++){const h=v.getUint16(i*2,true);if(t.dtype==="F16")out[i]=f16(h);else{const tmp=new DataView(new ArrayBuffer(4));tmp.setUint32(0,h<<16,true);out[i]=tmp.getFloat32(0,true);}}return out;}
+  if(t.dtype==="F16"||t.dtype==="BF16"){if(b.length!==n*2)throw new Error(t.dtype+" vector length mismatch");const v=new DataView(b.buffer,b.byteOffset,b.byteLength),out=new Float32Array(n);for(let i=0;i<n;i++){const h=v.getUint16(i*2,true);if(t.dtype==="F16")out[i]=f16(h);else out[i]=bf16(h);}return out;}
   throw new Error("unsupported vector dtype "+t.dtype);
 }
 function matvec(t,x){
@@ -16,16 +18,9 @@ function matvec(t,x){
   const out=new Float32Array(output);
   if(t.dtype==="Q4_K")return q4kMatvec({bytes:b,input:x,outputSize:output,inputSize:input});
   if(t.dtype==="Q6_K")return q6kMatvec({bytes:b,input:x,outputSize:output,inputSize:input});
-  if(t.dtype==="Q4_K"||t.dtype==="Q6_K"){
-    const blockBytes=t.dtype==="Q4_K"?144:210;
-    if(input%256||b.length!==output*(input/256)*blockBytes)throw new RangeError("quantized matrix layout mismatch");
-    const blocks=input/256;
-    for(let row=0;row<output;row++){let sum=0;for(let bi=0;bi<blocks;bi++){const off=(row*blocks+bi)*blockBytes;const w=t.dtype==="Q4_K"?decodeQ4KBlock(b,off):decodeQ6KBlock(b,off);const base=bi*256;for(let j=0;j<256;j++)sum+=w[j]*x[base+j];}out[row]=sum;}
-    return out;
-  }
   const view=new DataView(b.buffer,b.byteOffset,b.byteLength);
   if(t.dtype==="F32"&&b.length===input*output*4){for(let r=0;r<output;r++){let sum=0,base=r*input*4;for(let i=0;i<input;i++)sum+=view.getFloat32(base+i*4,true)*x[i];out[r]=sum;}return out;}
-  if((t.dtype==="F16"||t.dtype==="BF16")&&b.length===input*output*2){for(let r=0;r<output;r++){let sum=0,base=r*input*2;for(let i=0;i<input;i++){const h=view.getUint16(base+i*2,true),w=t.dtype==="F16"?f16(h):(()=>{const v=new DataView(new ArrayBuffer(4));v.setUint32(0,h<<16,true);return v.getFloat32(0,true);})();sum+=w*x[i];}out[r]=sum;}return out;}
+  if((t.dtype==="F16"||t.dtype==="BF16")&&b.length===input*output*2){for(let r=0;r<output;r++){let sum=0,base=r*input*2;for(let i=0;i<input;i++){const h=view.getUint16(base+i*2,true),w=t.dtype==="F16"?f16(h):bf16(h);sum+=w*x[i];}out[r]=sum;}return out;}
   throw new Error("unsupported matrix dtype/layout "+t.dtype);
 }
 function decodeQ6KBlock(bytes,offset=0){
