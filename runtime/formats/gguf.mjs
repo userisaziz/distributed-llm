@@ -1,8 +1,8 @@
 const textDecoder = new TextDecoder();
 const TYPE_READERS = [
-  v=>v.getUint8(), v=>v.getInt8(), v=>v.getUint16(true), v=>v.getInt16(true),
-  v=>v.getUint32(true), v=>v.getInt32(true), v=>v.getFloat32(true), v=>v.getUint8() !== 0,
-  null, null, v=>Number(v.getBigUint64(true)), v=>Number(v.getBigInt64(true)), v=>v.getFloat64(true)
+   (v,p)=>v.getUint8(p), (v,p)=>v.getInt8(p), (v,p)=>v.getUint16(p,true), (v,p)=>v.getInt16(p,true),
+  (v,p)=>v.getUint32(p,true), (v,p)=>v.getInt32(p,true), (v,p)=>v.getFloat32(p,true), (v,p)=>v.getUint8(p) !== 0,
+  null, null, (v,p)=>Number(v.getBigUint64(p,true)), (v,p)=>Number(v.getBigInt64(p,true)), (v,p)=>v.getFloat64(p,true)
 ];
 const GGML_TYPES = {0:"F32",1:"F16",2:"Q4_0",3:"Q4_1",6:"Q5_0",7:"Q5_1",8:"Q8_0",10:"Q2_K",11:"Q3_K",12:"Q4_K",13:"Q5_K",14:"Q6_K",15:"Q8_K",30:"BF16"};
 export function parseGGUF(input) {
@@ -17,7 +17,7 @@ export function parseGGUF(input) {
     if(type===8)return str();
     if(type===9){const t=u32(),n=u64();if(n>1e7)throw new RangeError("GGUF metadata array too large");const a=[];for(let i=0;i<n;i++)a.push(value(t));return a;}
     const read=TYPE_READERS[type];if(!read)throw new Error("unsupported GGUF metadata type "+type);
-    const size=[1,1,2,2,4,4,4,1,0,0,8,8,8][type];need(size);const v=read(view);p+=size;return v;
+    const size=[1,1,2,2,4,4,4,1,0,0,8,8,8][type];need(size);const v=read(view,p);p+=size;return v;
   };
   need(4);if(textDecoder.decode(bytes.subarray(0,4))!=="GGUF")throw new Error("invalid GGUF magic");p=4;
   const version=u32();if(version<2||version>3)throw new Error("unsupported GGUF version "+version);
