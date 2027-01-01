@@ -16,7 +16,8 @@ This milestone borrows the *method* used by LookAtMyQuant, not its Python/MLX/CU
 - Exact-byte sparse DP allocation from externally measured per-tensor KL values.
 - Sensitivity-weighted objective and strict feasibility checks.
 - Generic contiguous layer-to-shard packing with a configurable memory reserve.
-- No conversion kernel, calibration harness, architecture discovery, or tokenizer is claimed by this milestone. The current Qwen3 runtime continues to consume its existing GGUF-derived tensors.
+- GGUF architecture metadata normalization for Qwen3, Qwen2, Llama, Mistral, Gemma, Phi-3 and DeepSeek2 identifiers. Only Qwen3 is currently connected to a Worker execution adapter; recognizing metadata is not a claim that every family can execute.
+- No conversion kernel or calibration harness is claimed by this milestone. The current Qwen3 runtime continues to consume its existing GGUF-derived tensors.
 
 ## Why this boundary
 
