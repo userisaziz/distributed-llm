@@ -1,0 +1,19 @@
+name: Qwen3 staging health
+on:
+  push:
+    branches: ["feat/qwen3-text-generation"]
+    paths:
+      - "scripts/qwen3-staging-health.mjs"
+      - ".github/workflows/qwen3-staging-health.yml"
+  workflow_dispatch:
+jobs:
+  staging-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Wait for global checkpoint artifacts and verify staging routes
+        run: node scripts/qwen3-staging-health.mjs
