@@ -34,3 +34,19 @@ test("GGUF token types distinguish control tokens from user-defined tokens",()=>
   assert.equal(tokenizer.decode(tokenizer.encode("x<tool_call><|im_end|>")),"x<tool_call><|im_end|>");
   assert.equal(tokenizer.decode(tokenizer.encode("x<|im_end|>"),{skipSpecialTokens:true}),"x");
 });
+
+test("incremental decoder preserves UTF-8 across token boundaries",()=>{
+  const chars=[...toByteAlphabet("🙂")],tokens=chars;
+  const tokenizer=new Qwen3Tokenizer({tokens});
+  const ids=tokenizer.encode("🙂"),decoder=tokenizer.createDecoder();
+  let streamed="";for(const id of ids)streamed+=decoder.push(id);streamed+=decoder.finish();
+  assert.equal(streamed,"🙂");
+  assert.equal(tokenizer.decode(ids),"🙂");
+});
+test("incremental decoder flushes bytes before control tokens",()=>{
+  const chars=[...toByteAlphabet("ok")],tokens=[...chars,"<|im_end|>"];
+  const tokenizer=new Qwen3Tokenizer({tokens,specialTokens:{"<|im_end|>":tokens.length-1}});
+  const ids=tokenizer.encode("ok<|im_end|>"),decoder=tokenizer.createDecoder();
+  let streamed="";for(const id of ids)streamed+=decoder.push(id);streamed+=decoder.finish();
+  assert.equal(streamed,"ok<|im_end|>");
+});

@@ -39,14 +39,25 @@ export function projectVocabularyChunk({bytes,dtype,hidden,hiddenSize,rowCount})
   for(let r=0;r<rowCount;r++){let sum=0,base=r*rowBytes;for(let i=0;i<hiddenSize;i++)sum+=scalar(bytes,base+i*(dtype==="F32"?4:2),dtype)*hidden[i];out[r]=sum;}
   return out;
 }
-export async function projectVocabulary({bucket,chunks,hidden,hiddenSize,vocabSize}){
+export async function projectVocabulary({bucket,chunks,hidden,hiddenSize,vocabSize,concurrency=2}){
+  if(!Array.isArray(chunks)||!chunks.length)throw new TypeError("output-head chunks are required");
+  if(!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>4)throw new RangeError("projection concurrency must be between 1 and 4");
   const logits=new Float32Array(vocabSize);
-  for(const chunk of chunks){
-    const obj=await bucket.get(chunk.objectKey,chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined);if(!obj)throw new Error("missing output-head chunk "+chunk.objectKey);
-    const bytes=new Uint8Array(await obj.arrayBuffer());
-    const values=projectVocabularyChunk({bytes,dtype:chunk.dtype,hidden,hiddenSize,rowCount:chunk.rowCount});
-    logits.set(values,chunk.firstToken);
+  let cursor=0;
+  async function run(){
+    while(true){
+      const index=cursor++;
+      if(index>=chunks.length)return;
+      const chunk=chunks[index];
+      const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
+      const obj=await bucket.get(chunk.objectKey,options);
+      if(!obj)throw new Error("missing output-head chunk "+chunk.objectKey);
+      const bytes=new Uint8Array(await obj.arrayBuffer());
+      const values=projectVocabularyChunk({bytes,dtype:chunk.dtype,hidden,hiddenSize,rowCount:chunk.rowCount});
+      logits.set(values,chunk.firstToken);
+    }
   }
+  await Promise.all(Array.from({length:Math.min(concurrency,chunks.length)},run));
   return logits;
 }
 

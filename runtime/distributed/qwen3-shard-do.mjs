@@ -35,13 +35,30 @@ export class Qwen3LayerShardDO {
     }
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
     this.pruneSessions();
-    const body=await request.json();
+    const binary=request.headers.get("content-type")?.includes("application/octet-stream")===true;
+    let body,hiddenInput;
+    if(binary){
+      const bytes=new Uint8Array(await request.arrayBuffer());
+      if(!bytes.length||bytes.byteLength>32768||bytes.byteLength%4!==0)return Response.json({error:"invalid binary hidden state length"},{status:400});
+      body={sessionId:url.searchParams.get("sessionId"),position:Number(url.searchParams.get("position")),shardId:Number(url.searchParams.get("shardId"))};
+      hiddenInput=bytes;
+    }else{
+      body=await request.json();
+      if(!Array.isArray(body.hidden)||body.hidden.length>8192||!body.hidden.length||!body.hidden.every(Number.isFinite))return Response.json({error:"invalid hidden state"},{status:400});
+      hiddenInput=Float32Array.from(body.hidden);
+    }
     if(typeof body.sessionId!=="string"||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.sessionId))return Response.json({error:"invalid sessionId"},{status:400});
     if(!Number.isSafeInteger(body.position)||body.position<0)return Response.json({error:"invalid position"},{status:400});
-    if(!Array.isArray(body.hidden)||body.hidden.length>8192||!body.hidden.length||!body.hidden.every(Number.isFinite))return Response.json({error:"invalid hidden state"},{status:400});
     if(!Number.isSafeInteger(body.shardId)||body.shardId<0)return Response.json({error:"invalid shardId"},{status:400});
     const shard=await this.load(body.shardId);
-    if(body.hidden.length!==this.manifest.hiddenSize)return Response.json({error:"hidden state width mismatch"},{status:400});
+    if(binary){
+      if(hiddenInput.byteLength!==this.manifest.hiddenSize*4)return Response.json({error:"hidden state width mismatch"},{status:400});
+      const view=new DataView(hiddenInput.buffer,hiddenInput.byteOffset,hiddenInput.byteLength);
+      const values=new Float32Array(this.manifest.hiddenSize);
+      for(let i=0;i<values.length;i++){values[i]=view.getFloat32(i*4,true);if(!Number.isFinite(values[i]))return Response.json({error:"hidden state contains a non-finite value"},{status:400});}
+      hiddenInput=values;
+    }
+    if(hiddenInput.length!==this.manifest.hiddenSize)return Response.json({error:"hidden state width mismatch"},{status:400});
     const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength);
     if(body.position>=maxContext)return Response.json({error:"runtime context limit reached; configured limit is "+maxContext},{status:413});
     let state=this.sessions.get(body.sessionId);
@@ -52,11 +69,16 @@ export class Qwen3LayerShardDO {
       state={lastPosition:-1,createdAt:Date.now(),lastActivity:Date.now(),kv:Object.create(null)};
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
-    const hidden=this.executor.forward({shard,hidden:Float32Array.from(body.hidden),position:body.position,kv:state.kv});
+    const hidden=this.executor.forward({shard,hidden:hiddenInput,position:body.position,kv:state.kv});
     state.lastPosition=body.position;state.lastActivity=Date.now();this.sessions.set(body.sessionId,state);
     // Each shard returns to the coordinator. The coordinator calls the next shard
     // directly, keeping Durable Object fetch depth constant instead of nesting
     // one DO fetch inside another (Cloudflare caps subrequest depth).
+    if(binary){
+      const bytes=new Uint8Array(hidden.length*4),view=new DataView(bytes.buffer);
+      for(let i=0;i<hidden.length;i++)view.setFloat32(i*4,hidden[i],true);
+      return new Response(bytes,{headers:{"content-type":"application/octet-stream","cache-control":"no-store"}});
+    }
     return Response.json({shardId:shard.shardId,position:body.position,hidden:Array.from(hidden)});
   }
 }
