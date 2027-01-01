@@ -17,6 +17,7 @@ jobs:
       - name: Run cold and warm benchmarks plus original-runtime logits parity
         env:
           STAGING_URL: https://lfmchat-staging.azizadnan370.workers.dev
+          RUN_SESSION: ${{ github.run_id }}
         run: |
           node --input-type=module <<'NODE'
           import { performance } from 'node:perf_hooks';
