@@ -1,0 +1,44 @@
+import {decodeQ4KBlock,decodeQ6KBlock,q4kMatvec,q6kMatvec} from "./q4k-matvec.mjs";
+const bf16Buffer=new ArrayBuffer(4),bf16View=new DataView(bf16Buffer);
+function half(h){const sign=h&0x8000?-1:1,e=(h>>>10)&31,m=h&1023;if(e===0)return sign*Math.pow(2,-14)*(m/1024);if(e===31)return m?NaN:sign*Infinity;return sign*Math.pow(2,e-15)*(1+m/1024);}
+function scalar(bytes,offset,dtype){const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);if(dtype==="F32")return v.getFloat32(offset,true);const h=v.getUint16(offset,true);if(dtype==="F16")return half(h);if(dtype==="BF16"){bf16View.setUint32(0,h<<16,true);return bf16View.getFloat32(0,true);}throw new Error("unsupported scalar dtype "+dtype);}
+export function embeddingRow({bytes,dtype,shape,tokenId}){
+  if(!Array.isArray(shape)||shape.length!==2)throw new TypeError("embedding tensor must be rank 2");
+  const hidden=shape[0],vocab=shape[1];
+  if(!Number.isSafeInteger(tokenId)||tokenId<0||tokenId>=vocab)throw new RangeError("embedding token id out of range");
+  const rowBytes=dtype==="Q4_K"?(hidden/256)*144:dtype==="Q6_K"?(hidden/256)*210:dtype==="F16"||dtype==="BF16"?hidden*2:dtype==="F32"?hidden*4:0;
+  if(!rowBytes||hidden%256!==0&&dtype.startsWith("Q"))throw new Error("unsupported embedding dtype or hidden width");
+  const offset=tokenId*rowBytes;if(offset+rowBytes>bytes.length)throw new RangeError("embedding row exceeds tensor bytes");
+  const out=new Float32Array(hidden);
+  if(dtype==="Q4_K"||dtype==="Q6_K"){
+    const decode=dtype==="Q4_K"?decodeQ4KBlock:decodeQ6KBlock,blockBytes=dtype==="Q4_K"?144:210;
+    for(let i=0;i<hidden/256;i++)out.set(decode(bytes,offset+i*blockBytes),i*256);
+  }else for(let i=0;i<hidden;i++)out[i]=scalar(bytes,offset+i*(dtype==="F32"?4:2),dtype);
+  return out;
+}
+export function rmsNorm(input,weight,epsilon=1e-6){
+  if(input.length!==weight.length)throw new RangeError("RMSNorm input and weight widths differ");
+  let sum=0;for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
+  const scale=1/Math.sqrt(sum/input.length+epsilon),out=new Float32Array(input.length);
+  for(let i=0;i<input.length;i++)out[i]=input[i]*scale*weight[i];
+  return out;
+}
+export function projectVocabularyChunk({bytes,dtype,hidden,hiddenSize,rowCount}){
+  if(dtype==="Q4_K")return q4kMatvec({bytes,input:hidden,outputSize:rowCount,inputSize:hiddenSize});
+  if(dtype==="Q6_K")return q6kMatvec({bytes,input:hidden,outputSize:rowCount,inputSize:hiddenSize});
+  const rowBytes=dtype==="F16"||dtype==="BF16"?hiddenSize*2:dtype==="F32"?hiddenSize*4:0;
+  if(!rowBytes||bytes.length!==rowCount*rowBytes)throw new Error("unsupported output-head chunk dtype or length");
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),out=new Float32Array(rowCount);
+  for(let r=0;r<rowCount;r++){let sum=0,base=r*rowBytes;for(let i=0;i<hiddenSize;i++)sum+=scalar(bytes,base+i*(dtype==="F32"?4:2),dtype)*hidden[i];out[r]=sum;}
+  return out;
+}
+export async function projectVocabulary({bucket,chunks,hidden,hiddenSize,vocabSize}){
+  const logits=new Float32Array(vocabSize);
+  for(const chunk of chunks){
+    const obj=await bucket.get(chunk.objectKey);if(!obj)throw new Error("missing output-head chunk "+chunk.objectKey);
+    const bytes=new Uint8Array(await obj.arrayBuffer());
+    const values=projectVocabularyChunk({bytes,dtype:chunk.dtype,hidden,hiddenSize,rowCount:chunk.rowCount});
+    logits.set(values,chunk.firstToken);
+  }
+  return logits;
+}
