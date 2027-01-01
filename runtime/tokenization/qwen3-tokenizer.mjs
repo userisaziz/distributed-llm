@@ -31,7 +31,7 @@ function mergeBpe(symbols,ranks){
 const REGEX_META=new Set([".","*","+","?","^","$","{","}","(",")","|","[","]","\\","/"]);
 function escapeRegex(s){let out="";for(const ch of s)out+=(REGEX_META.has(ch)?"\\":"")+ch;return out;}
 export class Qwen3Tokenizer {
-  constructor({tokens,merges=[],specialTokens={},unknownTokenId=null}){
+  constructor({tokens,merges=[],specialTokens={},addedTokens={},unknownTokenId=null}){
     if(!Array.isArray(tokens)||tokens.length===0)throw new TypeError("GGUF tokenizer tokens are required");
     this.tokens=tokens;this.tokenToId=new Map(tokens.map((t,i)=>[t,i]));
     this.ranks=new Map();
@@ -72,7 +72,7 @@ export class Qwen3Tokenizer {
       let last=0,m;this.specialPattern.lastIndex=0;
       while((m=this.specialPattern.exec(text))!==null){
         if(m.index>last)encodePlain(text.slice(last,m.index));
-        ids.push(this.specialToId.get(m[0]));last=m.index+m[0].length;
+        ids.push(this.matchToId.get(m[0]));last=m.index+m[0].length;
       }
       if(last<text.length)encodePlain(text.slice(last));
     }else encodePlain(text);
