@@ -6,7 +6,7 @@ function readVector(t){
   if(!t||!Array.isArray(t.shape)||t.shape.length!==1)throw new Error("expected vector tensor");
   const n=t.shape[0],b=t.bytes;
   if(t.dtype==="F32"){if(b.length!==n*4)throw new Error("F32 vector length mismatch");const out=new Float32Array(n);for(let i=0;i<n;i++)out[i]=f32(b,i*4);return out;}
-  if(t.dtype==="F16"||t.dtype==="BF16"){if(b.length!==n*2)throw new Error(t.dtype+" vector length mismatch");const v=new DataView(b.buffer,b.byteOffset,b.byteLength),out=new Float32Array(n);for(let i=0;i<n;i++){const h=v.getUint16(i*2,true);out[i]=t.dtype==="F16"?f16(h):f32(new Uint8Array([h&255,h>>>8,0,0]),0);}return out;}
+  if(t.dtype==="F16"||t.dtype==="BF16"){if(b.length!==n*2)throw new Error(t.dtype+" vector length mismatch");const v=new DataView(b.buffer,b.byteOffset,b.byteLength),out=new Float32Array(n);for(let i=0;i<n;i++){const h=v.getUint16(i*2,true);if(t.dtype==="F16")out[i]=f16(h);else{const tmp=new DataView(new ArrayBuffer(4));tmp.setUint32(0,h<<16,true);out[i]=tmp.getFloat32(0,true);}}return out;}
   throw new Error("unsupported vector dtype "+t.dtype);
 }
 function matvec(t,x){
