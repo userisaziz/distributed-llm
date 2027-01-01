@@ -23,6 +23,11 @@
       "type": "r2_bucket",
       "name": "WEIGHTS",
       "bucket_name": "distributed-llm-weights"
+    },
+    {
+      "type": "plain_text",
+      "name": "KEEPALIVE_MS",
+      "text": "60000"
     }
   ],
   "observability": {
