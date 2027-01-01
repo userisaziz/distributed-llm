@@ -34,6 +34,11 @@
       "type": "r2_bucket",
       "name": "WEIGHTS",
       "bucket_name": "distributed-llm-weights"
+    },
+    {
+      "type": "plain_text",
+      "name": "DEBUG_STATE_LOGS",
+      "text": "enabled"
     }
   ],
   "observability": {
