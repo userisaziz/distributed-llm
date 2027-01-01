@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Qwen3Decoder } from "../runtime/engine/qwen3-decoder.mjs";
-import { createDecoder, listExecutableArchitectures } from "../runtime/engine/index.mjs";
+import { createDecoder, listExecutableArchitectures, loadDecoderFromSafeTensors } from "../runtime/engine/index.mjs";
 
 function fixture(){
   const d={layers:1,hiddenSize:4,attentionHeads:2,kvHeads:1,headDim:2,intermediateSize:6,vocabSize:8};
@@ -41,4 +41,16 @@ test("engine factory exposes only implemented execution backends",()=>{
   assert.deepEqual(listExecutableArchitectures(),["qwen3"]);
   const f=fixture();assert.ok(createDecoder(f) instanceof Qwen3Decoder);
   assert.throws(()=>createDecoder({manifest:{...f.manifest,architecture:"llama"},tensors:f.tensors}),/no executable engine yet/);
+});
+
+test("SafeTensors files can be loaded directly into the Qwen3 engine",()=>{
+  const {manifest,tensors}=fixture(),entries=Object.entries(tensors);
+  let offset=0;const header={};
+  for(const [name,value] of entries){header[name]={dtype:"F32",shape:[value.length],data_offsets:[offset,offset+value.byteLength]};offset+=value.byteLength;}
+  const json=new TextEncoder().encode(JSON.stringify(header)),data=new Uint8Array(offset);
+  let at=0;for(const [,value] of entries){data.set(new Uint8Array(value.buffer,value.byteOffset,value.byteLength),at);at+=value.byteLength;}
+  const file=new Uint8Array(8+json.length+data.length);new DataView(file.buffer).setBigUint64(0,BigInt(json.length),true);file.set(json,8);file.set(data,8+json.length);
+  const decoder=loadDecoderFromSafeTensors({manifest,files:[file]});
+  assert.equal(decoder.prefill([1,2]).length,8);
+  assert.equal(decoder.position,2);
 });
