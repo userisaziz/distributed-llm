@@ -133,7 +133,10 @@ export default {
         return new Response("benchmark failed: " + e.message, { status: 502 });
       }
     }
-    if (pathname === "/benchmark") return new Response(BENCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    if (pathname === "/benchmark") {
+      if (new URL(request.url).hostname !== "lfmchat-staging.azizadnan370.workers.dev") return new Response("Not found", { status: 404 });
+      return new Response(BENCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
     if (pathname === "/api/chat" && request.method === "POST") {
       const msg = (await request.text()).slice(0, 500);
       const ids = await env.TOK.get(env.TOK.idFromName("t"), { locationHint: "weur" }).prompt(msg);
