@@ -2,6 +2,11 @@ name: Prepare and upload model weights
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/r2-prepared-weights
+    paths:
+      - '.github/workflows/prepare-weights.yml'
 
 permissions:
   contents: read
