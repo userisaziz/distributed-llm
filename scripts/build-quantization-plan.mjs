@@ -16,7 +16,7 @@ else {
   if (!Number.isSafeInteger(budgetBytes) || budgetBytes <= 0) throw new RangeError("budget-bytes must be a positive integer");
   const inventory = JSON.parse(await readFile(inventoryPath, "utf8"));
   if (!Array.isArray(inventory.tensors)) throw new TypeError("inventory JSON must contain a tensors array");
-  const lines = (await readFile(samplesPath, "utf8")).split(/\\r?\\n/).filter(line => line.trim());
+  const lines = (await readFile(samplesPath, "utf8")).split(/\r?\n/).filter(line => line.trim());
   const samples = lines.map((line, index) => {
     try { return JSON.parse(line); }
     catch { throw new SyntaxError("invalid JSONL at line " + (index + 1)); }
@@ -30,7 +30,7 @@ else {
     minCalibrationTokens: 1
   });
   const output = { calibrationReport, plan };
-  await writeFile(outputPath, JSON.stringify(output, null, 2) + "\\n");
+  await writeFile(outputPath, JSON.stringify(output, null, 2) + "\n");
   console.log(JSON.stringify({
     output: outputPath,
     calibratedTensorDtypes: calibrationReport.records.length,
