@@ -14,6 +14,14 @@ The coordinator therefore makes one direct Durable Object request per shard per 
 
 The Worker applies a conservative prompt-plus-generation step budget based on the 1,000 internal subrequest ceiling, so a request is capped before it fails partway through. The cap is deliberately conservative and should be revised only after platform limits and actual subrequest accounting are measured.
 
+## Batched prompt prefill experiment
+
+The runtime now has an optional batched-prefill path. Prompt embeddings are grouped into bounded batches (up to 64 positions), and each batch traverses the shard sequence once. A shard processes the positions in order and updates its own per-layer KV state before returning the batch activations to the next shard. Autoregressive decode remains token-by-token because each generated token depends on the previous token's sampled result.
+
+For a prompt of P tokens, S shards, and batch size B, the coordinator-to-shard request count during prefill changes from approximately P × S to ceil(P / B) × S. This is a reduction in network round trips, not a reduction in transformer arithmetic. It should improve prompt-side latency if shard RPC overhead is significant, but actual gains must be measured; embedding R2 reads and the serial shard chain remain costs.
+
+The batch endpoint is bounded to 64 hidden states per request, validates finite Float32 activations, enforces sequential positions and the configured context limit, and shares the same session TTL/cleanup behaviour as single-token decode. Keep this path behind the optional runtime callback until integration tests and real-model parity checks pass.
+
 ## Why this is not yet ChatGPT-speed
 
 ChatGPT-class serving depends on specialized GPU kernels, high-bandwidth memory, continuous batching, efficient attention/KV-cache management, and a scheduler that can keep accelerators saturated. A chain of 36 network-separated Workers cannot substitute for a single optimized GPU execution engine.
