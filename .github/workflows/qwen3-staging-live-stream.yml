@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
 concurrency:
-  group: qwen3-staging-live-stream
+  group: qwen3-staging-live-stream-layer-cache-v2
   cancel-in-progress: false
 jobs:
   live-stream:
