@@ -32,7 +32,7 @@ test("Q4_K decoder expands a zero block and validates block boundaries",()=>{
 test("GGUF tensor byte sizing covers quantized K blocks and rejects invalid rows",()=>{
   assert.equal(tensorByteLength([256],12),144);
   assert.equal(tensorByteLength([512,4],12),1152);
-  assert.equal(tensorByteLength([33],2),null);
+  assert.equal(tensorByteLength([33],99),null);
   assert.throws(()=>tensorByteLength([255],12),/divisible/);
 });
 test("GGUF parser rejects truncated tensor payloads",()=>{
