@@ -14,3 +14,9 @@ test("text runtime runs prefill then autoregressive decode",async()=>{
   const chunks=[];for await(const item of runtime.generate({prompt:"x",maxNewTokens:2}))chunks.push(item);
   assert.deepEqual(chunks.map(x=>x.tokenId),[1,1]);assert.deepEqual(seen,[0,1,2]);
 });
+
+test("text runtime rejects prompts that exceed the model context",async()=>{
+  const tokenizer={encode:()=>[1,2,3],decode:ids=>String(ids[0])};
+  const runtime=new Qwen3TextRuntime({tokenizer,embedToken:async()=>new Float32Array([0]),forwardLayers:async x=>x,finalNorm:async x=>x,projectLogits:async()=>new Float32Array([1])});
+  await assert.rejects(async()=>{for await(const _ of runtime.generate({prompt:"long",maxNewTokens:2,maxContextLength:4})){}},/exceeds the model context limit/);
+});
