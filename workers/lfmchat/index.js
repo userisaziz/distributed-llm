@@ -28,27 +28,6 @@ export default {
   },
 };
 
-const URL_ = "https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/main/LFM2.5-230M-QAD-Q4_0.gguf";
-function readTok(buf) {
-  const v = new DataView(buf), td = new TextDecoder();
-  let p = 0;
-  const u32 = () => { const x = v.getUint32(p, true); p += 4; return x; };
-  const u64 = () => { const x = Number(v.getBigUint64(p, true)); p += 8; return x; };
-  const str = () => { const n = u64(); const s = td.decode(new Uint8Array(buf, p, n)); p += n; return s; };
-  const size = { 0:1, 1:1, 2:2, 3:2, 4:4, 5:4, 6:4, 7:1, 10:8, 11:8, 12:8 };
-  const skip = (t) => {
-    if (t === 8) { const n = u64(); p += n; }
-    else if (t === 9) { const it = u32(), n = u64(); if (it === 8) { for (let i = 0; i < n; i++) skip(8); } else p += size[it] * n; }
-    else p += size[t];
-  };
-  u32(); u32(); u64(); const nk = u64(), out = {};
-  for (let i = 0; i < nk; i++) {
-    const k = str(), t = u32();
-    if (k === "tokenizer.ggml.tokens" || k === "tokenizer.ggml.merges") { u32(); const n = u64(); out[k.slice(15)] = Array.from({ length: n }, str); }
-    else skip(t);
-  }
-  return out;
-}
 function byteChars() {
   const map = [];
   let n = 0;
@@ -61,9 +40,9 @@ function byteChars() {
 export class Tokenizer extends DurableObject {
   load() {
     this.p ||= (async () => {
-      const r = await fetch(URL_, { headers: { Range: "bytes=0-3145727" } });
-      if (r.status !== 206) throw new Error("download status " + r.status);
-      const { tokens, merges } = readTok(await r.arrayBuffer());
+      const r = await this.env.WEIGHTS.get("lfm2.5-230m/v1/tokenizer.json");
+      if (!r) throw new Error("prepared tokenizer missing");
+      const { tokens, merges } = await r.json();
       this.tokens = tokens;
       this.ids = new Map(tokens.map((t, i) => [t, i]));
       this.ranks = new Map(merges.map((m, i) => [m, i]));
