@@ -159,9 +159,12 @@ export class Shard extends DurableObject {
     this.reset();
     const buf = new ArrayBuffer(ids.length * 4096), view = new Float32Array(buf);
     for (let i = 0; i < ids.length; i++) view.set(this.layers(this.embed(ids[i]), i), i * 1024);
-    return await b.prefillBuf(buf, ids.length, 0);
+    const last = await b.prefillBuf(buf, ids.length, 0);
+    if (this.env.ROLE === "A") console.log("A prefill state", { instanceId: this.instanceId, promptTokens: ids.length, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    return last;
   }
   async step(id, pos, wantLogits, region = "weur", session = null) {
+    if (this.env.ROLE === "A") console.log("A decode state", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     if (pos === 0) this.reset();
     let h = this.layers(this.embed(id), pos);
     const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
