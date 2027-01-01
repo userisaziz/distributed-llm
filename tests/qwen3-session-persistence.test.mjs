@@ -78,3 +78,42 @@ test("closing a shard session removes its durable KV snapshot", async () => {
   assert.equal(response.status, 200);
   assert.equal(storage.values.size, 0);
 });
+
+test("replayed prefill batch returns cached output without executing KV twice", async () => {
+  const storage = makeStorage();
+  const sessionId = "session_1234567890123456";
+  const shard = makeShard(storage);
+  let calls = 0;
+  const forward = shard.executor.forward;
+  shard.executor.forward = args => { calls++; return forward(args); };
+
+  const first = await shard.fetch(batchRequest(sessionId, 0, 2));
+  const firstBytes = new Uint8Array(await first.arrayBuffer());
+  const replay = await shard.fetch(batchRequest(sessionId, 0, 2));
+  const replayBytes = new Uint8Array(await replay.arrayBuffer());
+
+  assert.equal(replay.headers.get("x-idempotent-replay"), "1");
+  assert.deepEqual(replayBytes, firstBytes);
+  assert.equal(calls, 1);
+  assert.equal(shard.sessions.get(sessionId).kv[0].k.length, 1);
+});
+
+test("replayed decode returns cached output without advancing KV twice", async () => {
+  const storage = makeStorage();
+  const sessionId = "session_1234567890123456";
+  const shard = makeShard(storage);
+  await shard.fetch(batchRequest(sessionId, 0, 2));
+  let calls = 0;
+  const forward = shard.executor.forward;
+  shard.executor.forward = args => { calls++; return forward(args); };
+
+  const first = await shard.fetch(decodeRequest(sessionId, 1, 3));
+  const firstBytes = new Uint8Array(await first.arrayBuffer());
+  const replay = await shard.fetch(decodeRequest(sessionId, 1, 3));
+  const replayBytes = new Uint8Array(await replay.arrayBuffer());
+
+  assert.equal(replay.headers.get("x-idempotent-replay"), "1");
+  assert.deepEqual(replayBytes, firstBytes);
+  assert.equal(calls, 1);
+  assert.equal(shard.sessions.get(sessionId).kv[0].k.length, 2);
+});
