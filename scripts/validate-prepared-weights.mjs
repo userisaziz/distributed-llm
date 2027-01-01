@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-// CI checks the offline artifact format and Worker source before any upload or deployment.
+// CI checks artifact integrity and the Worker-side manifest contract before deployment.
 const dir = process.argv[2] || "artifacts/weights/v1";
 const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
 if (manifest.schema !== 1 || manifest.model !== "LFM2.5-230M-QAD-Q4_0") throw new Error("invalid manifest identity");
