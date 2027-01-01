@@ -29,7 +29,7 @@ function matvec(t,x){
 function decodeQ6KBlock(bytes,offset=0){
   if(!(bytes instanceof Uint8Array)||offset<0||offset+210>bytes.length)throw new RangeError("invalid Q6_K block");
   const ql=bytes.subarray(offset,offset+128),qh=bytes.subarray(offset+128,offset+192),sc=new Int8Array(bytes.buffer,bytes.byteOffset+offset+192,16),v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),d=f16(v.getUint16(offset+208,true)),out=new Float32Array(256);
-  for(let n=0;n<256;n+=128){for(let l=0;l<32;l++){const is=l>>4,qhByte=qh[(n>>2)+l],a=ql[(n>>1)+l],b=ql[(n>>1)+l+32];const q1=(a&15)|((qhByte&3)<<4),q2=(b&15)|(((qhByte>>2)&3)<<4),q3=(a>>4)|(((qhByte>>4)&3)<<4),q4=(b>>4)|(((qhByte>>6)&3)<<4);out[n+l]=d*sc[is]* (q1-32);out[n+l+32]=d*sc[is+2]*(q2-32);out[n+l+64]=d*sc[is+4]*(q3-32);out[n+l+96]=d*sc[is+6]*(q4-32);}}
+  for(let n=0;n<256;n+=128){for(let l=0;l<32;l++){const is=(n>>4)+(l>>4),qhByte=qh[(n>>2)+l],a=ql[(n>>1)+l],b=ql[(n>>1)+l+32];const q1=(a&15)|((qhByte&3)<<4),q2=(b&15)|(((qhByte>>2)&3)<<4),q3=(a>>4)|(((qhByte>>4)&3)<<4),q4=(b>>4)|(((qhByte>>6)&3)<<4);out[n+l]=d*sc[is]* (q1-32);out[n+l+32]=d*sc[is+2]*(q2-32);out[n+l+64]=d*sc[is+4]*(q3-32);out[n+l+96]=d*sc[is+6]*(q4-32);}}
   return out;
 }
 function rms(x,w,eps){let s=0;for(let i=0;i<x.length;i++)s+=x[i]*x[i];const k=1/Math.sqrt(s/x.length+eps),o=new Float32Array(x.length);for(let i=0;i<x.length;i++)o[i]=x[i]*k*w[i];return o;}
