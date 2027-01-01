@@ -1,0 +1,39 @@
+{
+  "name": "lfm-b-staging",
+  "account_id": "42f6031dde7b1a28c26aa6815192b08d",
+  "url": "https://lfm-b-staging.azizadnan370.workers.dev",
+  "main": "../lfm-a/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [],
+  "usage_model": "standard",
+  "bindings": [
+    {
+      "type": "plain_text",
+      "name": "ROLE",
+      "text": "B"
+    },
+    {
+      "type": "durable_object_namespace",
+      "name": "SELF",
+      "class_name": "Shard",
+      "namespace_id": "8a1ac4275cc340e1994be99fd0d934ac"
+    },
+    {
+      "type": "r2_bucket",
+      "name": "WEIGHTS",
+      "bucket_name": "distributed-llm-weights"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}
