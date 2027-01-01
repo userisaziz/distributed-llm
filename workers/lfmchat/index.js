@@ -61,7 +61,7 @@ function byteChars() {
 export class Tokenizer extends DurableObject {
   load() {
     this.p ||= (async () => {
-      const r = await fetch(URL_, { headers: { Range: "bytes=0-16777215" } });
+      const r = await fetch(URL_, { headers: { Range: "bytes=0-3145727" } });
       if (r.status !== 206) throw new Error("download status " + r.status);
       const { tokens, merges } = readTok(await r.arrayBuffer());
       this.tokens = tokens;
