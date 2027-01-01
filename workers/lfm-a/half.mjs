@@ -8,3 +8,5 @@ export function f16(h) {
 }
 
 // Keep this module isolated so the decoder can be tested independently in Node.js.
+
+// IEEE-754 binary16 to JavaScript Number.
