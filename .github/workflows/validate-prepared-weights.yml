@@ -8,6 +8,8 @@ on:
       - "scripts/validate-prepared-weights.mjs"
       - "workers/lfm-a/*.wasm"
       - "workers/lfm-a/index.js"
+      - "workers/lfm-a/half.mjs"
+      - "scripts/test-half.mjs"
       - "workers/lfmchat/index.js"
   workflow_dispatch:
 
@@ -27,6 +29,8 @@ jobs:
         run: |
           node --check scripts/prepare-weights.mjs
           node --check scripts/validate-prepared-weights.mjs
+          node --check scripts/test-half.mjs
+          node scripts/test-half.mjs
           node --input-type=module --check < workers/lfm-a/index.js
           node --input-type=module --check < workers/lfmchat/index.js
           node -e 'for (const f of ["workers/lfm-a/settings.json","workers/lfm-b/settings.json","workers/lfmchat/settings.json"]) JSON.parse(require("fs").readFileSync(f,"utf8"))'
