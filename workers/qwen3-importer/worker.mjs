@@ -76,7 +76,8 @@ export default {
       const normObj=await env.WEIGHTS.get(manifest.outputNorm.objectKey);
       if(!tokenizerObj||!normObj)return json({error:"tokenizer or output norm artifact is missing"},503);
       const tokData=await tokenizerObj.json(),specialTokens={};
-      for(let i=0;i<tokData.tokens.length;i++)if(tokData.tokenTypes?.[i]===3||/^<\|.*\|>$/.test(tokData.tokens[i]))specialTokens[tokData.tokens[i]]=i;
+      const knownSpecial=new Set(["<|endoftext|>","<|im_start|>","<|im_end|>","<|object_ref_start|>","<|object_ref_end|>","<|box_start|>","<|box_end|>","<|quad_start|>","<|quad_end|>","<|vision_start|>","<|vision_end|>","<|vision_pad|>","<|image_pad|>","<|video_pad|>"]);
+      for(let i=0;i<tokData.tokens.length;i++)if(tokData.tokenTypes?.length?tokData.tokenTypes[i]===3:knownSpecial.has(tokData.tokens[i]))specialTokens[tokData.tokens[i]]=i;
       const tokenizer=new Qwen3Tokenizer({tokens:tokData.tokens,merges:tokData.merges,specialTokens,unknownTokenId:tokData.unknownTokenId??null});
       const outputNorm=decodeVectorTensor({bytes:new Uint8Array(await normObj.arrayBuffer()),dtype:manifest.outputNorm.dtype,shape:manifest.outputNorm.shape});
       const embeddingStore=new Qwen3EmbeddingStore({bucket:env.WEIGHTS,descriptor:manifest.embedding,hiddenSize:manifest.hiddenSize,vocabSize:manifest.dimensions.vocabSize});
