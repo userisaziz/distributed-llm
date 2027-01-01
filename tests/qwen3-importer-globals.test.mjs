@@ -26,7 +26,7 @@ function fixture({tied=false}={}){
 async function withFakeFetch(fn){
   const original=globalThis.fetch;
   globalThis.fetch=async(url,options)=>{
-    const match=/bytes=(\\d+)-(\\d+)/.exec(options.headers.Range),start=Number(match[1]),end=Number(match[2]);
+    const match=/bytes=(\d+)-(\d+)/.exec(options.headers.Range),start=Number(match[1]),end=Number(match[2]);
     const bytes=new Uint8Array(end-start+1);bytes.fill((start%251)+1);
     return new Response(bytes,{status:206,headers:{"content-range":`bytes ${start}-${end}/100000`}});
   };
