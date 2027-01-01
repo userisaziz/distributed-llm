@@ -162,6 +162,7 @@ export default {
       const runtime=new Qwen3TextRuntime({
         tokenizer,
         embedToken:id=>embeddingStore.get(id),
+        embedTokens:ids=>embeddingStore.getMany(ids),
         prefillLayers:async(embeddings,{startPosition})=>{currentStage="prompt_prefill";currentShard=null;
           sessionStarted=true;
           let current=embeddings;
