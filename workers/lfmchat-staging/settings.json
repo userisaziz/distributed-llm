@@ -16,6 +16,13 @@
     },
     {
       "type": "durable_object_namespace",
+      "name": "REF_A",
+      "class_name": "Shard",
+      "script_name": "lfm-a-reference-staging",
+      "namespace_id": "08b818e6331f477ba7505f9ca1d5a3a2"
+    },
+    {
+      "type": "durable_object_namespace",
       "name": "TOK",
       "class_name": "Tokenizer",
       "namespace_id": "8be7512832d84f7497611d46f4e43573"
