@@ -1,10 +1,10 @@
 import {sampleLogits} from "./qwen3-sampling.mjs";
 import {formatQwen3Chat} from "./qwen3-chat-template.mjs";
 export class Qwen3TextRuntime {
-  constructor({tokenizer,embedToken,forwardLayers,prefillLayers=null,projectLogits,finalNorm,defaults={}}){
+  constructor({tokenizer,embedToken,embedTokens=null,forwardLayers,prefillLayers=null,projectLogits,finalNorm,defaults={}}){
     for(const [name,fn] of Object.entries({embedToken,forwardLayers,projectLogits,finalNorm}))if(typeof fn!=="function")throw new TypeError(name+" callback is required");
     if(!tokenizer||typeof tokenizer.encode!=="function"||typeof tokenizer.decode!=="function")throw new TypeError("Qwen3 tokenizer is required");
-    this.tokenizer=tokenizer;this.embedToken=embedToken;this.forwardLayers=forwardLayers;this.prefillLayers=prefillLayers||defaults.prefillLayers||null;this.projectLogits=projectLogits;this.finalNorm=finalNorm;this.defaults=defaults;
+    this.tokenizer=tokenizer;this.embedToken=embedToken;this.embedTokens=embedTokens;this.forwardLayers=forwardLayers;this.prefillLayers=prefillLayers||defaults.prefillLayers||null;this.projectLogits=projectLogits;this.finalNorm=finalNorm;this.defaults=defaults;
   }
   async *generate({messages,prompt,maxNewTokens=128,maxContextLength=4096,temperature=0,topK=0,topP=1,stopTokenIds=[],sessionId,signal}={}){
     if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>4096)throw new RangeError("maxNewTokens must be between 1 and 4096");
@@ -20,10 +20,17 @@ export class Qwen3TextRuntime {
       const batchSize=Math.max(1,Math.min(64,this.defaults.prefillBatchSize||64));
       for(let start=0;start<promptIds.length;start+=batchSize){
         if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
-        const end=Math.min(promptIds.length,start+batchSize),embeddings=[];
-        for(let position=start;position<end;position++){
-          if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
-          embeddings.push(await this.embedToken(promptIds[position]));
+        const end=Math.min(promptIds.length,start+batchSize),ids=promptIds.slice(start,end);
+        let embeddings;
+        if(this.embedTokens){
+          embeddings=await this.embedTokens(ids);
+          if(!Array.isArray(embeddings)||embeddings.length!==ids.length)throw new Error("embedTokens returned an invalid embedding batch");
+        }else{
+          embeddings=[];
+          for(const id of ids){
+            if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
+            embeddings.push(await this.embedToken(id));
+          }
         }
         const hiddenBatch=await this.prefillLayers(embeddings,{startPosition:start,sessionId,kv});
         if(!Array.isArray(hiddenBatch)||hiddenBatch.length!==embeddings.length)throw new Error("prefillLayers returned an invalid hidden-state batch");
