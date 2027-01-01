@@ -1,6 +1,11 @@
 name: Qwen3 live generation smoke test
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/qwen3-live-generation-smoke.mjs"
+      - ".github/workflows/qwen3-live-generation-smoke.yml"
   push:
     branches: ["test/qwen3-live-generation-smoke"]
     paths:
