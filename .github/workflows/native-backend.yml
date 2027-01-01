@@ -1,0 +1,30 @@
+name: Native CPU backend
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "workers/qwen3-importer/worker.mjs"
+      - ".github/workflows/native-backend.yml"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gateway dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Compile Python sources
+        run: python -m compileall -q backend
+      - name: Test durable event persistence
+        env:
+          PYTHONPATH: backend
+        run: python -m unittest discover -s backend -p "test_*.py" -v
+      - name: Validate Compose configuration
+        env:
+          LLAMA_API_KEY: ci-llama-key
+          BACKEND_TOKEN: ci-backend-token
+        run: docker compose -f backend/docker-compose.yml config -q
