@@ -16,6 +16,12 @@ export function embeddingRow({bytes,dtype,shape,tokenId}){
   }else for(let i=0;i<hidden;i++)out[i]=scalar(bytes,offset+i*(dtype==="F32"?4:2),dtype);
   return out;
 }
+export function decodeVectorTensor({bytes,dtype,shape}){
+  if(!Array.isArray(shape)||shape.length!==1)throw new TypeError("expected rank-1 vector tensor");
+  const n=shape[0],stride=dtype==="F32"?4:2;
+  if(!["F32","F16","BF16"].includes(dtype)||bytes.length!==n*stride)throw new Error("unsupported vector tensor dtype or length");
+  const out=new Float32Array(n);for(let i=0;i<n;i++)out[i]=scalar(bytes,i*stride,dtype);return out;
+}
 export function rmsNorm(input,weight,epsilon=1e-6){
   if(input.length!==weight.length)throw new RangeError("RMSNorm input and weight widths differ");
   let sum=0;for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
