@@ -64,3 +64,22 @@ test("runtime batches prompt prefill and projects logits from the final prompt p
   assert.equal(projectedHidden, 12);
   assert.deepEqual(parts, []);
 });
+
+
+test("runtime uses chunk-batched embedding lookup for prompt prefill", async () => {
+  const batches = [];
+  const runtime = new Qwen3TextRuntime({
+    tokenizer: { eosTokenId: 3, encode: () => [1, 2, 3], decode: () => "" },
+    embedToken: async () => { throw new Error("single-row embedding path should not be used for prefill"); },
+    embedTokens: async ids => { batches.push([...ids]); return ids.map(id => new Float32Array([id])); },
+    forwardLayers: async hidden => hidden,
+    finalNorm: hidden => hidden,
+    projectLogits: async () => new Float32Array([0, 0, 0, 4]),
+    defaults: {
+      prefillBatchSize: 2,
+      prefillLayers: async embeddings => embeddings.map(x => x)
+    }
+  });
+  for await (const _ of runtime.generate({ prompt: "three tokens", maxNewTokens: 1, maxContextLength: 8 })) {}
+  assert.deepEqual(batches, [[1, 2], [3]]);
+});
