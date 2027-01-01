@@ -154,13 +154,19 @@ export class Tokenizer extends DurableObject {
   }
   async benchmarkPrompt(target) {
     await this.load();
-    const ids = await this.prompt("");
-    if (target < ids.length) throw new Error("benchmark target shorter than chat template");
-    let pad = this.ids.get("a");
-    if (pad === undefined) pad = this.tokens.findIndex((t) => /^[A-Za-z]$/.test(t));
-    if (pad < 0 || pad === undefined) throw new Error("no safe single-character benchmark token found");
-    while (ids.length < target) ids.push(pad);
-    return ids;
+    const id = (s) => this.ids.get(s);
+    const prefix = [id("<|startoftext|>"), id("<|im_start|>"), ...this.encode("user\\n")];
+    const suffix = [id("<|im_end|>"), ...this.encode("\\n"), id("<|im_start|>"), ...this.encode("assistant\\n")];
+    const slots = target - prefix.length - suffix.length;
+    let content = this.encode("Hi.");
+    if (slots < content.length) content = this.encode("Hi");
+    if (slots < content.length) throw new Error("benchmark target shorter than chat template");
+    const filler = this.encode(" Please answer briefly.");
+    if (!filler.length) throw new Error("benchmark filler tokenization returned no tokens");
+    while (content.length < slots) {
+      content.push(...filler.slice(0, Math.min(filler.length, slots - content.length)));
+    }
+    return [...prefix, ...content, ...suffix];
   }
   async report(msg) {
     try {
