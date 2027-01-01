@@ -50,7 +50,7 @@ export class Qwen3Decoder {
     this.maxContext=Math.min(maxContext,this.manifest.contextLength);
     if(!Number.isSafeInteger(this.maxContext)||this.maxContext<=0) throw new RangeError("invalid maxContext");
     this.epsilon=this.manifest.rmsNormEpsilon ?? 1e-6;
-    this.theta=this.manifest.ropeTheta ?? 10000;
+    this.theta=this.manifest.ropeTheta ?? 1000000;
     this.w={};
     const get=(name)=>{ if(!(name in tensors)) throw new Error("missing model tensor: "+name); return asF32(tensors[name],name); };
     this.w.embed=get("model.embed_tokens.weight");
