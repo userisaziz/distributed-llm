@@ -1,5 +1,8 @@
 import { Qwen3LayerShardDO } from "../../runtime/distributed/qwen3-shard-do.mjs";
 import { Qwen3CheckpointImporterDO } from "./index.mjs";
+import {Qwen3Tokenizer} from "../../runtime/tokenization/qwen3-tokenizer.mjs";
+import {Qwen3TextRuntime} from "../../runtime/distributed/qwen3-text-runtime.mjs";
+import {Qwen3EmbeddingStore,decodeVectorTensor,rmsNorm,projectVocabulary} from "../../runtime/distributed/qwen3-output.mjs";
 export { Qwen3LayerShardDO, Qwen3CheckpointImporterDO };
 
 const json=(data,status=200)=>Response.json(data,{status});
@@ -54,6 +57,50 @@ export default {
       const match=url.pathname.match(/^\/admin\/import\/layer\/(\d+)$/);
       if(request.method==="POST"&&match)return stub.fetch("https://qwen3-importer/import/layer/"+match[1],{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
       return new Response("Not found",{status:404});
+    }
+    if(request.method==="GET"&&url.pathname==="/v1/text/health"){
+      const key=env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json",obj=await env.WEIGHTS.get(key);
+      if(!obj)return json({ok:false,ready:false,reason:"manifest_missing"},503);
+      const manifest=await obj.json();
+      const ready=!!(manifest.tokenizer&&manifest.embedding&&manifest.outputNorm&&manifest.outputHead);
+      return json({ok:ready,ready,modelId:manifest.modelId,tokenizer:!!manifest.tokenizer,embedding:!!manifest.embedding,outputNorm:!!manifest.outputNorm,outputHead:!!manifest.outputHead},ready?200:503);
+    }
+    if(request.method==="POST"&&url.pathname==="/v1/chat"){
+      const body=await request.json();
+      const manifestKey=env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json",manifestObj=await env.WEIGHTS.get(manifestKey);
+      if(!manifestObj)return json({error:"Qwen3 manifest is not finalized"},{status:503});
+      const manifest=await manifestObj.json();
+      if(!manifest.tokenizer||!manifest.embedding||!manifest.outputNorm||!manifest.outputHead)return json({error:"Qwen3 text-generation tensors are not imported"},{status:503});
+      if((body.messages===undefined)===(body.prompt===undefined))return json({error:"provide exactly one of messages or prompt"},{status:400});
+      const tokenizerObj=await env.WEIGHTS.get(manifest.tokenizer);
+      const normObj=await env.WEIGHTS.get(manifest.outputNorm.objectKey);
+      if(!tokenizerObj||!normObj)return json({error:"tokenizer or output norm artifact is missing"},{status:503});
+      const tokData=await tokenizerObj.json(),specialTokens={};
+      for(let i=0;i<tokData.tokens.length;i++)if(tokData.tokenTypes?.[i]===3||/^<\\|.*\\|>$/.test(tokData.tokens[i]))specialTokens[tokData.tokens[i]]=i;
+      const tokenizer=new Qwen3Tokenizer({tokens:tokData.tokens,merges:tokData.merges,specialTokens,unknownTokenId:tokData.unknownTokenId??null});
+      const outputNorm=decodeVectorTensor({bytes:new Uint8Array(await normObj.arrayBuffer()),dtype:manifest.outputNorm.dtype,shape:manifest.outputNorm.shape});
+      const embeddingStore=new Qwen3EmbeddingStore({bucket:env.WEIGHTS,descriptor:manifest.embedding,hiddenSize:manifest.hiddenSize,vocabSize:manifest.dimensions.vocabSize});
+      const sessionId=crypto.randomUUID().replaceAll("-","");let sessionStarted=false;
+      try{
+        const runtime=new Qwen3TextRuntime({
+          tokenizer,
+          embedToken:id=>embeddingStore.get(id),
+          forwardLayers:async(hidden,{position})=>{
+            sessionStarted=true;
+            const response=await shard(env,0).fetch("https://qwen3-shard/v1/layers/forward",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({shardId:0,sessionId,position,hidden:Array.from(hidden)})});
+            const result=await response.json();if(!response.ok)throw new Error(result.error||"distributed layer execution failed");
+            return Float32Array.from(result.hidden);
+          },
+          finalNorm:hidden=>rmsNorm(hidden,outputNorm,manifest.rmsNormEpsilon),
+          projectLogits:hidden=>projectVocabulary({bucket:env.WEIGHTS,chunks:manifest.outputHead.chunks,hidden,hiddenSize:manifest.hiddenSize,vocabSize:manifest.dimensions.vocabSize})
+        });
+        const maxNewTokens=Number(body.max_new_tokens??body.maxNewTokens??64);
+        if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>128)return json({error:"max_new_tokens must be between 1 and 128"},{status:400});
+        let text="",tokens=0;
+        for await(const part of runtime.generate({messages:body.messages,prompt:body.prompt,maxNewTokens,temperature:body.temperature??0,topK:body.top_k??0,topP:body.top_p??1,sessionId})){text+=part.text;tokens++;}
+        return json({ok:true,model:manifest.modelId,text,generatedTokens:tokens});
+      }catch(error){return json({ok:false,error:error?.message||String(error)},{status:500});}
+      finally{if(sessionStarted){try{await shard(env,0).fetch("https://qwen3-shard/v1/session/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId})});}catch{}}}
     }
     if(request.method==="POST"&&url.pathname==="/v1/layers/forward"){
       const body=await request.json();body.shardId=0;
