@@ -121,9 +121,16 @@ export default {
           embedToken:id=>embeddingStore.get(id),
           forwardLayers:async(hidden,{position})=>{
             sessionStarted=true;
-            const response=await shard(env,0).fetch("https://qwen3-shard/v1/layers/forward",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({shardId:0,sessionId,position,hidden:Array.from(hidden)})});
-            const result=await response.json();if(!response.ok)throw new Error(result.error||"distributed layer execution failed");
-            return Float32Array.from(result.hidden);
+            let current=hidden;
+            // Flat coordinator fan-out: every DO request is a direct subrequest
+            // from this Worker, never a nested DO-to-DO fetch.
+            for(const descriptor of manifest.shards){
+              const response=await shard(env,descriptor.id).fetch("https://qwen3-shard/v1/layers/forward",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({shardId:descriptor.id,sessionId,position,hidden:Array.from(current)})});
+              const result=await response.json();
+              if(!response.ok)throw new Error("shard "+descriptor.id+": "+(result.error||"distributed layer execution failed"));
+              current=Float32Array.from(result.hidden);
+            }
+            return current;
           },
           finalNorm:hidden=>rmsNorm(hidden,outputNorm,manifest.rmsNormEpsilon),
           projectLogits:hidden=>projectVocabulary({bucket:env.WEIGHTS,chunks:manifest.outputHead.chunks,hidden,hiddenSize:manifest.hiddenSize,vocabSize:manifest.dimensions.vocabSize})
@@ -133,7 +140,7 @@ export default {
         for await(const part of runtime.generate({messages:body.messages,prompt:body.prompt,maxNewTokens,maxContextLength:manifest.runtimeContextLength,temperature:body.temperature??0,topK:body.top_k??0,topP:body.top_p??1,sessionId})){text+=part.text;tokens++;}
         return json({ok:true,model:manifest.modelId,text,generatedTokens:tokens});
       }catch(error){return json({ok:false,error:error?.message||String(error)},500);}
-      finally{if(sessionStarted){try{await shard(env,0).fetch("https://qwen3-shard/v1/session/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId})});}catch{}}}
+      finally{if(sessionStarted){await Promise.all(manifest.shards.map(async descriptor=>{try{await shard(env,descriptor.id).fetch("https://qwen3-shard/v1/session/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId})});}catch{}}));}}
     }
     if(request.method==="POST"&&url.pathname==="/v1/layers/forward"){
       const body=await request.json();body.shardId=0;
