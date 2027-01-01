@@ -20,6 +20,11 @@
       "text": "A"
     },
     {
+      "type": "plain_text",
+      "name": "DEBUG_LOGITS",
+      "text": "enabled"
+    },
+    {
       "type": "durable_object_namespace",
       "name": "SELF",
       "class_name": "Shard",
