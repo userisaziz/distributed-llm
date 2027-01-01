@@ -1,0 +1,33 @@
+name: Validate prepared weights
+
+on:
+  push:
+    branches: [feat/r2-prepared-weights]
+    paths:
+      - "scripts/prepare-weights.mjs"
+      - "scripts/validate-prepared-weights.mjs"
+      - "workers/lfm-a/*.wasm"
+      - "workers/lfm-a/index.js"
+      - "workers/lfmchat/index.js"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax-check scripts
+        run: |
+          node --check scripts/prepare-weights.mjs
+          node --check scripts/validate-prepared-weights.mjs
+      - name: Build prepared weights from source GGUF
+        run: node scripts/prepare-weights.mjs
+      - name: Validate artifact layout and checksums
+        run: node scripts/validate-prepared-weights.mjs
