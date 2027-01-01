@@ -80,9 +80,13 @@ export default {
       };
       return Response.json({
         input_tokens: tokens, logits: wv.logits?.length,
-        weur_vs_reference: metrics(wv.logits, rv.logits),
-        apac_vs_reference: metrics(av.logits, rv.logits),
-        apac_vs_weur: metrics(av.logits, wv.logits)
+        prefill_weur_vs_reference: metrics(wv.logits, rv.logits),
+        prefill_apac_vs_reference: metrics(av.logits, rv.logits),
+        prefill_apac_vs_weur: metrics(av.logits, wv.logits),
+        first_tokens: { weur: wv.first_token, apac: av.first_token, reference: rv.first_token },
+        decode_weur_vs_reference: metrics(wv.decode_logits, rv.decode_logits),
+        decode_apac_vs_reference: metrics(av.decode_logits, rv.decode_logits),
+        decode_apac_vs_weur: metrics(av.decode_logits, wv.decode_logits)
       });
     }
     if (pathname === "/api/benchmark" && request.method === "POST") {
