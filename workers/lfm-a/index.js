@@ -19,6 +19,7 @@ function rope(x, pos) {
 const MAXPOS = 768;
 export class Shard extends DurableObject {
   load() {
+    this.instanceId ||= crypto.randomUUID();
     this.p ||= this.init().catch((e) => { this.p = null; throw e; });
     return this.p;
   }
@@ -132,6 +133,7 @@ export class Shard extends DurableObject {
   }
   async run(h, pos) {
     await this.load();
+    if (this.env.ROLE === "B") console.log("B decode state", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     if (pos === 0) this.reset();
     return this.layers(h, pos);
   }
@@ -148,6 +150,7 @@ export class Shard extends DurableObject {
     if (first === 0) this.reset();
     let h = null;
     for (let i = 0; i < n; i++) h = this.layers(new Float32Array(buf, i * 4096, 1024), first + i);
+    if (this.env.ROLE === "B") console.log("B prefill state", { instanceId: this.instanceId, first, n, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     return h.slice();
   }
   async promptBatch(ids, region = "weur", session = null) {
