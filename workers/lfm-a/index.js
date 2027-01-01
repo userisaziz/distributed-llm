@@ -143,6 +143,8 @@ export class Shard extends DurableObject {
       console.log("B_RUN_STATE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     }
     const out = this.layers(h, pos);
+    const keepAliveMs = Number(this.env.KEEPALIVE_MS || 0);
+    if (keepAliveMs > 0 && this.ctx?.waitUntil) this.ctx.waitUntil(new Promise(resolve => setTimeout(resolve, keepAliveMs)));
     if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_RUN_DONE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     return out;
   }
