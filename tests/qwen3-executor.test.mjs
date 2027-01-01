@@ -7,7 +7,7 @@ function identity(rows,cols){const a=new Array(rows*cols).fill(0);for(let r=0;r<
 test("Q6_K block decodes the GGML four-lane layout and signed scales",()=>{
   const b=new Uint8Array(210),v=new DataView(b.buffer);v.setUint16(208,0x3c00,true);b.fill(1,192,208);b.fill(0x11,0,128);
   const out=decodeQ6KBlock(b);assert.equal(out.length,256);assert.equal(out[0],-31);assert.equal(out[32],-31);assert.equal(out[64],-31);assert.equal(out[96],-31);
-  b[192]=255;assert.equal(decodeQ6KBlock(b)[0],31);
+  b[192]=255;assert.equal(decodeQ6KBlock(b)[0],31);b[192]=1;b[200]=255;assert.equal(decodeQ6KBlock(b)[128],31);
 });
 test("Qwen3 shard executor runs one assigned layer and maintains its KV cache",()=>{
   const t=Object.create(null),p="blk.0.";
