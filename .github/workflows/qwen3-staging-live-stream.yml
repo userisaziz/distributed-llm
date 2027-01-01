@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
 concurrency:
-  group: qwen3-staging-live-stream-layer-cache-v3
+  group: qwen3-staging-live-stream-layer-cache-v4
   cancel-in-progress: false
 jobs:
   live-stream:
@@ -27,7 +27,7 @@ jobs:
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               messages: [{ role: 'user', content: 'Hi' }],
-              max_new_tokens: 2,
+              max_new_tokens: 8,
               temperature: 0,
               stream: true
             }),
