@@ -33,15 +33,8 @@ services:
       - "${LLAMA_API_KEY:?Set LLAMA_API_KEY}"
     volumes:
       - ./models:/models:ro
-    expose:
-      - "8080"
-    healthcheck:
-      test: ["CMD", "bash", "-lc", "curl -fsS http://127.0.0.1:8080/health"]
-      interval: 20s
-      timeout: 5s
-      retries: 10
-      start_period: 120s
-
+    ports:
+      - "127.0.0.1:8080:8080"
   gateway:
     build: .
     restart: unless-stopped
@@ -58,7 +51,7 @@ services:
       - "127.0.0.1:8090:8090"
     depends_on:
       llama:
-        condition: service_healthy
+        condition: service_started
 
 volumes:
   gateway-data:
