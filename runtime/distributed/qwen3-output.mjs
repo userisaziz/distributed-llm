@@ -1,4 +1,4 @@
-import {decodeQ4KBlock,decodeQ6KBlock,q4kMatvec,q6kMatvec} from "./q4k-matvec.mjs";
+import {decodeQ4KBlock,q4kMatvec,q6kMatvec} from "./q4k-matvec.mjs";\nimport {decodeQ6KBlock} from "./qwen3-executor.mjs";
 const bf16Buffer=new ArrayBuffer(4),bf16View=new DataView(bf16Buffer);
 function half(h){const sign=h&0x8000?-1:1,e=(h>>>10)&31,m=h&1023;if(e===0)return sign*Math.pow(2,-14)*(m/1024);if(e===31)return m?NaN:sign*Infinity;return sign*Math.pow(2,e-15)*(1+m/1024);}
 function scalar(bytes,offset,dtype){const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);if(dtype==="F32")return v.getFloat32(offset,true);const h=v.getUint16(offset,true);if(dtype==="F16")return half(h);if(dtype==="BF16"){bf16View.setUint32(0,h<<16,true);return bf16View.getFloat32(0,true);}throw new Error("unsupported scalar dtype "+dtype);}
