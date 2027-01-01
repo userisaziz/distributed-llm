@@ -63,6 +63,7 @@ export function createLocalGateway({
 
     const controller = new AbortController();
     req.on("aborted", () => controller.abort());
+    res.on("close", () => { if (!res.writableEnded) controller.abort(); });
     try {
       let body;
       if (req.method === "POST") {
@@ -83,6 +84,10 @@ export function createLocalGateway({
         body,
         signal: controller.signal
       });
+      if (req.method === "GET" && url.pathname === "/health") {
+        const details = await upstream.json().catch(() => ({ status: upstream.ok ? "ready" : "unavailable" }));
+        return sendJson(res, upstream.ok ? 200 : 503, { ok: upstream.ok, backend: "llama.cpp", details });
+      }
       await relay(upstream, res);
     } catch (error) {
       if (res.headersSent) return res.destroy(error);
