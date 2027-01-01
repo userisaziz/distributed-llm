@@ -101,7 +101,7 @@ export default {
         const maxNewTokens=Number(body.max_new_tokens??body.maxNewTokens??64);
         if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>128)return json({error:"max_new_tokens must be between 1 and 128"},400);
         let text="",tokens=0;
-        for await(const part of runtime.generate({messages:body.messages,prompt:body.prompt,maxNewTokens,temperature:body.temperature??0,topK:body.top_k??0,topP:body.top_p??1,sessionId})){text+=part.text;tokens++;}
+        for await(const part of runtime.generate({messages:body.messages,prompt:body.prompt,maxNewTokens,maxContextLength:manifest.runtimeContextLength,temperature:body.temperature??0,topK:body.top_k??0,topP:body.top_p??1,sessionId})){text+=part.text;tokens++;}
         return json({ok:true,model:manifest.modelId,text,generatedTokens:tokens});
       }catch(error){return json({ok:false,error:error?.message||String(error)},500);}
       finally{if(sessionStarted){try{await shard(env,0).fetch("https://qwen3-shard/v1/session/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId})});}catch{}}}
