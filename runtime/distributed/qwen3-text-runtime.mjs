@@ -22,11 +22,16 @@ export class Qwen3TextRuntime {
     const stop=new Set(stopTokenIds);
     if(this.tokenizer.eosTokenId!==undefined)stop.add(this.tokenizer.eosTokenId);
     const options={...this.defaults,temperature,topK,topP};
-    const generated=[];let decoded="";\n    for(let i=0;i<maxNewTokens;i++){
+    const generated=[];let decoded="";
+    for(let i=0;i<maxNewTokens;i++){
       if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
       const id=sampleLogits(logits,options);
       if(stop.has(id))return;
-      yield {tokenId:id,text:this.tokenizer.decode([id]),index:i};
+      generated.push(id);
+      const full=this.tokenizer.decode(generated);
+      const delta=full.slice(decoded.length);decoded=full;
+      yield {tokenId:id,text:delta,index:i};
+      if(i===maxNewTokens-1)continue;
       const embedding=await this.embedToken(id);
       const hidden=await this.forwardLayers(embedding,{position:promptIds.length+i,kv,sessionId});
       logits=await this.projectLogits(await this.finalNorm(hidden));
