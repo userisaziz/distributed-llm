@@ -4,6 +4,9 @@ on:
     branches: ["perf/**"]
   pull_request:
     branches: [main]
+concurrency:
+  group: qwen3-staging-live-stream
+  cancel-in-progress: false
 jobs:
   live-stream:
     runs-on: ubuntu-latest
