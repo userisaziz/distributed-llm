@@ -10,6 +10,7 @@ on:
       - "workers/lfm-a/index.js"
       - "workers/lfm-a/half.mjs"
       - "scripts/test-half.mjs"
+      - "scripts/deploy.sh"
       - "workers/lfmchat/index.js"
   workflow_dispatch:
 
@@ -30,6 +31,7 @@ jobs:
           node --check scripts/prepare-weights.mjs
           node --check scripts/validate-prepared-weights.mjs
           node --check scripts/test-half.mjs
+          bash -n scripts/deploy.sh
           node scripts/test-half.mjs
           node --input-type=module --check < workers/lfm-a/index.js
           node --input-type=module --check < workers/lfmchat/index.js
