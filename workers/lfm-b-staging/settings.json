@@ -27,6 +27,11 @@
       "type": "plain_text",
       "name": "DEBUG_STATE_LOGS",
       "text": "enabled"
+    },
+    {
+      "type": "plain_text",
+      "name": "KEEPALIVE_MS",
+      "text": "15000"
     }
   ],
   "observability": {
