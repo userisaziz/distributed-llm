@@ -1,0 +1,85 @@
+name: Staging benchmark and logits parity
+
+on:
+  push:
+    branches:
+      - feat/r2-prepared-weights-ready
+    paths:
+      - .github/workflows/staging-benchmark.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Run cold and warm benchmarks plus original-runtime logits parity
+        env:
+          STAGING_URL: https://lfmchat-staging.azizadnan370.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          import { performance } from 'node:perf_hooks';
+
+          const base = process.env.STAGING_URL;
+          const results = [];
+          async function post(path, body) {
+            const started = performance.now();
+            const response = await fetch(base + path, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(240000)
+            });
+            const text = await response.text();
+            const elapsed = performance.now() - started;
+            if (!response.ok) throw new Error(path + ' ' + response.status + ': ' + text.slice(0, 1000));
+            return { response, text, elapsed };
+          }
+
+          // Warm each isolated region/context pair by running it twice.
+          for (const region of ['weur', 'apac']) {
+            for (const tokens of [17, 128, 498]) {
+              for (const pass of ['cold', 'warm']) {
+                const { text, elapsed } = await post('/api/benchmark', { tokens, region });
+                const match = text.match(/\[(\d+) tokens(?:, ([\d.]+) tok\/s)?\]/);
+                const item = {
+                  type: 'benchmark', region, input_tokens: tokens, pass,
+                  wall_ms: Number(elapsed.toFixed(1)),
+                  generated_tokens: match ? Number(match[1]) : null,
+                  decode_tokens_per_sec: match?.[2] ? Number(match[2]) : null,
+                  output: text.slice(0, 240)
+                };
+                results.push(item);
+                console.log(JSON.stringify(item));
+              }
+            }
+          }
+
+          // Compare the full 65,536-logit vector against the original GGUF runtime.
+          for (const tokens of [17, 128, 498]) {
+            for (const pass of ['cold', 'warm']) {
+              const { text, elapsed } = await post('/api/logits', { tokens });
+              const metrics = JSON.parse(text);
+              const item = {
+                type: 'logits_parity', input_tokens: tokens, pass,
+                wall_ms: Number(elapsed.toFixed(1)), ...metrics
+              };
+              results.push(item);
+              console.log(JSON.stringify(item));
+            }
+          }
+
+          const failures = results.filter(x =>
+            x.type === 'logits_parity' &&
+            (x.logits !== 65536 || !Number.isFinite(x.max_abs_diff) ||
+             !Number.isFinite(x.cosine_similarity))
+          );
+          console.log('STAGING_RESULTS=' + JSON.stringify(results));
+          if (failures.length) {
+            console.error('Parity response missing valid metrics:', failures);
+            process.exitCode = 1;
+          }
+          NODE
