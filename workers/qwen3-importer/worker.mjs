@@ -89,6 +89,27 @@ export default {
       if(request.method==="POST"&&match)return stub.fetch("https://qwen3-importer/import/layer/"+match[1],{method:"POST",headers:{authorization:"Bearer "+env.IMPORT_TOKEN}});
       return new Response("Not found",{status:404});
     }
+    if(request.method==="GET"&&env.QWEN3_BACKEND_URL&&url.pathname==="/v1/text/health"){
+      if(!env.QWEN3_BACKEND_TOKEN)return json({ok:false,ready:false,reason:"native_backend_token_missing"},503);
+      try{
+        const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
+        const r=await fetch(base+"/health",{headers:{authorization:"Bearer "+env.QWEN3_BACKEND_TOKEN}});
+        const d=await r.json().catch(()=>({}));
+        const ready=r.ok&&d.ok===true;
+        return json({ok:ready,ready,modelId:"Qwen3-4B",engine:"llama.cpp",reason:ready?undefined:"native_backend_unavailable"},ready?200:503);
+      }catch(error){return json({ok:false,ready:false,reason:"native_backend_unavailable"},503);}
+    }
+    if(request.method==="GET"&&env.QWEN3_BACKEND_URL){
+      const resume=url.pathname.match(/^\\/v1\\/jobs\\/([a-f0-9-]+)\\/events$/i);
+      if(resume){
+        if(env.REQUIRE_CHAT_AUTH==="true"||env.CHAT_TOKEN){if(!env.CHAT_TOKEN||request.headers.get("authorization")!=="Bearer "+env.CHAT_TOKEN)return new Response("Unauthorized",{status:401});}
+        const after=Math.max(0,Number(url.searchParams.get("after")||0));
+        if(!Number.isSafeInteger(after))return json({error:"invalid event cursor"},400);
+        const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
+        const upstream=await fetch(base+"/v1/chat/jobs/"+resume[1]+"/events?after="+after,{headers:{authorization:"Bearer "+env.QWEN3_BACKEND_TOKEN}});
+        return new Response(upstream.body,{status:upstream.status,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no"}});
+      }
+    }
     if(request.method==="GET"&&url.pathname==="/v1/text/health"){
       const key=env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json",obj=await env.WEIGHTS.get(key);
       if(!obj)return json({ok:false,ready:false,reason:"manifest_missing"},503);
