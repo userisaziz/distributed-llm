@@ -23,7 +23,7 @@ export function tensorByteLength(shape, type) {
   if(!Number.isSafeInteger(bytes))throw new RangeError("GGUF tensor byte length exceeds safe integer range");
   return bytes;
 }
-export function parseGGUF(input) {
+export function parseGGUF(input, { allowTruncatedTensorData = false } = {}) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let p=0;
