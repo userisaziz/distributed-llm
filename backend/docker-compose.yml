@@ -27,6 +27,8 @@ services:
       - q8_0
       - --flash-attn
       - "on"
+      - --alias
+      - Qwen3-4B
       - --api-key
       - "${LLAMA_API_KEY:?Set LLAMA_API_KEY}"
     volumes:
