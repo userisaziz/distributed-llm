@@ -46,15 +46,15 @@ export function getShardDescriptor(manifest,shardId){
   if(!s) throw new RangeError("unknown shard id: "+shardId);
   return s;
 }
-export function planQwen3LayerShards({layerTensorBytes, maxWeightBytes, runtimeReserveBytes=24*1024*1024, memoryLimitBytes=128*1024*1024}){
+export function planQwen3LayerShards({layerTensorBytes, maxWeightBytes, runtimeReserveBytes=48*1024*1024, memoryLimitBytes=128*1024*1024, maxLayersPerShard=4}){
   if(!Array.isArray(layerTensorBytes)||!layerTensorBytes.length||!layerTensorBytes.every(POSITIVE)) throw new TypeError("layerTensorBytes must contain positive byte counts");
-  if(!POSITIVE(maxWeightBytes)||!POSITIVE(memoryLimitBytes)||!Number.isSafeInteger(runtimeReserveBytes)||runtimeReserveBytes<0) throw new RangeError("invalid shard memory budget");
+  if(!POSITIVE(maxWeightBytes)||!POSITIVE(memoryLimitBytes)||!Number.isSafeInteger(runtimeReserveBytes)||runtimeReserveBytes<0||!POSITIVE(maxLayersPerShard)) throw new RangeError("invalid shard memory budget");
   const budget=Math.min(maxWeightBytes,memoryLimitBytes-runtimeReserveBytes);
   if(budget<=0) throw new RangeError("no memory remains for weights after runtime reserve");
   const shards=[];let first=0,bytes=0;
   for(let i=0;i<layerTensorBytes.length;i++){
     if(layerTensorBytes[i]>budget) throw new Error("layer "+i+" alone exceeds the shard weight budget; tensor parallelism is required");
-    if(bytes+layerTensorBytes[i]>budget){shards.push({id:shards.length,firstLayer:first,lastLayerExclusive:i,weightBytes:bytes});first=i;bytes=0;}
+    if(bytes+layerTensorBytes[i]>budget||i-first>=maxLayersPerShard){shards.push({id:shards.length,firstLayer:first,lastLayerExclusive:i,weightBytes:bytes});first=i;bytes=0;}
     bytes+=layerTensorBytes[i];
   }
   shards.push({id:shards.length,firstLayer:first,lastLayerExclusive:layerTensorBytes.length,weightBytes:bytes});
