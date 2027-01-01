@@ -6,6 +6,7 @@ import { getArchitecture, listArchitectures } from "../runtime/architectures/reg
 import "../runtime/architectures/qwen3.mjs";
 import { estimateKvBytes, planCapacity, planLayerShards } from "../runtime/planner.mjs";
 import { ModelScheduler } from "../runtime/scheduler.mjs";
+import { SessionStore } from "../runtime/session-store.mjs";
 import { parseChatCompletionRequest } from "../runtime/api/openai-compatible.mjs";
 const qwen = JSON.parse(await readFile(new URL("../examples/qwen3-4b-q4km.manifest.json", import.meta.url)));
 test("Qwen3 example manifest validates and adapter plans GQA", () => {
@@ -37,4 +38,18 @@ test("scheduler removes cancelled queued requests", async () => {
 test("OpenAI request parser normalizes request shape", () => {
   const r = parseChatCompletionRequest({ model:"qwen", messages:[{role:"user",content:"hi"}], max_tokens:32, stream:true });
   assert.equal(r.maxTokens,32); assert.equal(r.stream,true); assert.throws(() => parseChatCompletionRequest({model:"qwen",messages:[]}));
+});
+
+test("session store requires atomic create and isolates opaque IDs", async () => {
+  const map = new Map(), storage = {
+    get: async k => map.get(k) || null,
+    put: async (k,v) => map.set(k,v),
+    delete: async k => map.delete(k),
+    createIfAbsent: async (k,v) => { if(map.has(k)) return false; map.set(k,v); return true; }
+  };
+  const store = new SessionStore({storage});
+  await store.create("session_user_0001", {model:"qwen",kvRef:"kv-a"});
+  assert.equal((await store.get("session_user_0001")).kvRef,"kv-a");
+  await assert.rejects(store.create("session_user_0001",{model:"other"}),/already exists/);
+  await assert.rejects(store.get("bad"),/invalid session id/);
 });
