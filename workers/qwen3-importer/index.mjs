@@ -49,11 +49,14 @@ export class Qwen3CheckpointImporterDO{
       if(!ALLOWED.has(t.typeName))throw new Error("unsupported Q4_K_M tensor type "+t.typeName+" for "+t.name);
       if(!Number.isSafeInteger(t.byteLength)||t.byteLength<=0)throw new Error("invalid tensor byte length for "+t.name);
       const key=PREFIX+"/tensors/"+layer+"/"+t.name+".bin";
-      const res=await fetch(MODEL_URL,{headers:{Range:"bytes="+t.offset+"-"+(t.offset+t.byteLength-1)}});
-      if(res.status!==206)throw new Error("range fetch failed for "+t.name+" (status "+res.status+")");
-      const range=res.headers.get("content-range");
-      if(range&&!range.startsWith("bytes "+t.offset+"-"))throw new Error("wrong Content-Range for "+t.name);
-      await this.env.WEIGHTS.put(key,res.body,{httpMetadata:{contentType:"application/octet-stream"}});
+      const existing=await this.env.WEIGHTS.head(key);
+      if(!existing||existing.size!==t.byteLength){
+        const res=await fetch(MODEL_URL,{headers:{Range:"bytes="+t.offset+"-"+(t.offset+t.byteLength-1)}});
+        if(res.status!==206)throw new Error("range fetch failed for "+t.name+" (status "+res.status+")");
+        const range=res.headers.get("content-range");
+        if(range&&!range.startsWith("bytes "+t.offset+"-"))throw new Error("wrong Content-Range for "+t.name);
+        await this.env.WEIGHTS.put(key,res.body,{httpMetadata:{contentType:"application/octet-stream"}});
+      }
       tensors.push({name:t.name,dtype:t.typeName,shape:t.shape,offset:0,byteLength:t.byteLength,objectKey:key});
       weightBytes+=t.byteLength;
     }
