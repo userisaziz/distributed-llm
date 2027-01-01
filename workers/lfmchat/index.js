@@ -86,9 +86,19 @@ export default {
       const session = typeof body.session === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(body.session) ? body.session : "browser-" + crypto.randomUUID().replace(/-/g, "");
       const tokId = "t-" + region + "-" + tokens + "-" + session;
       const aId = "lfm-a-" + region + "-" + tokens + "-" + session;
-      const ids = await env.TOK.get(env.TOK.idFromName(tokId), { locationHint: region }).benchmarkPrompt(tokens);
-      const a = env.A.get(env.A.idFromName(aId), { locationHint: region });
-      return a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session }) });
+      try {
+        const ids = await env.TOK.get(env.TOK.idFromName(tokId), { locationHint: region }).benchmarkPrompt(tokens);
+        if (ids.length !== tokens) throw new Error("tokenizer returned " + ids.length + " tokens, expected " + tokens);
+        const a = env.A.get(env.A.idFromName(aId), { locationHint: region });
+        console.log("benchmark dispatch", { tokens, region, session, aId, tokId, promptTokens: ids.length });
+        const response = await a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session }) });
+        console.log("benchmark response", { tokens, region, status: response.status, hasBody: !!response.body });
+        if (!response.body) return new Response("generation response body missing", { status: 502 });
+        return response;
+      } catch (e) {
+        console.error("benchmark route failed", e, { tokens, region, session, aId, tokId });
+        return new Response("benchmark failed: " + e.message, { status: 502 });
+      }
     }
     if (pathname === "/benchmark") return new Response(BENCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (pathname === "/api/chat" && request.method === "POST") {
