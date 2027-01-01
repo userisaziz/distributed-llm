@@ -41,3 +41,16 @@ test("GGUF parser rejects truncated tensor payloads",()=>{
   while(chunks.length%32)chunks.push(0);
   assert.throws(()=>parseGGUF(new Uint8Array(chunks)),/tensor data outside GGUF/);
 });
+
+test("Q4_K decoder maps low and high nibbles to consecutive 32-value groups",()=>{
+  const block=new Uint8Array(144), view=new DataView(block.buffer);
+  view.setUint16(0,0x3c00,true); // d = 1
+  block.fill(1,4,8);             // scale groups 0..3 = 1
+  block.fill(1,12,16);            // scale groups 4..7 = 1
+  block.fill(0x21,16,144);        // low nibble = 1, high nibble = 2
+  const out=q4_k.decodeBlock(block);
+  for(let group=0;group<4;group++){
+    for(let i=0;i<32;i++)assert.equal(out[group*64+i],1);
+    for(let i=32;i<64;i++)assert.equal(out[group*64+i],2);
+  }
+});
