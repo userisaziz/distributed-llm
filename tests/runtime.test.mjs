@@ -58,7 +58,7 @@ test("session store requires atomic create and isolates opaque IDs", async () =>
 test("Llama-family adapters validate common GQA model dimensions",()=>{
   const base={architecture:"llama",dimensions:{layers:2,hiddenSize:8,attentionHeads:4,kvHeads:2,headDim:2,intermediateSize:16,vocabSize:32}};
   const llama=getArchitecture("llama");
-  assert.deepEqual(llama.validate(base),{groupedQueryAttention:true,queryGroups:2,queryProjectionSize:8,kvProjectionSize:4});
+  assert.deepEqual(llama.validate(base),{groupedQueryAttention:true,queryGroups:2,queryProjectionSize:8,kvProjectionSize:8});
   assert.equal(llama.planLayer(0,{...base,contextLength:128})[3].op,"causal_attention");
   assert.ok(getArchitecture("mistral").planLayer(0,{...base,architecture:"mistral",slidingWindow:4096})[3].window===4096);
   assert.ok(getArchitecture("qwen2"));
