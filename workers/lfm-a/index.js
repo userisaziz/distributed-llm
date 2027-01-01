@@ -178,6 +178,19 @@ export class Shard extends DurableObject {
     const { ids, max, region: requestedRegion } = await request.json();
     const region = requestedRegion === "apac" ? "apac" : "weur";
     const session = requestedRegion ? ids.length : null;
+    if (new URL(request.url).pathname === "/debug/logits") {
+      if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy", { status: 503 });
+      this.busy = Date.now();
+      try {
+        await this.load();
+        const logits = this.head(await this.promptBatch(ids, region, session));
+        this.busy = 0;
+        return Response.json({ logits: Array.from(logits) });
+      } catch (e) {
+        this.busy = 0;
+        return new Response("Logits diagnostic failed: " + e.message, { status: 500 });
+      }
+    }
     if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy with another reply, try again shortly.");
     this.busy = Date.now();
     const enc = new TextEncoder(), dec = new TextDecoder();
