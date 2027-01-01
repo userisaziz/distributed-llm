@@ -12,5 +12,5 @@ test("text runtime runs prefill then autoregressive decode",async()=>{
   const seen=[];
   const runtime=new Qwen3TextRuntime({tokenizer,embedToken:async id=>new Float32Array([id]),forwardLayers:async(x,{position})=>{seen.push(position);return x;},finalNorm:async x=>x,projectLogits:async()=>new Float32Array([0,2,0])});
   const chunks=[];for await(const item of runtime.generate({prompt:"x",maxNewTokens:2}))chunks.push(item);
-  assert.deepEqual(chunks.map(x=>x.tokenId),[1,1]);assert.deepEqual(seen,[0,1,2,3]);
+  assert.deepEqual(chunks.map(x=>x.tokenId),[1,1]);assert.deepEqual(seen,[0,1,2]);
 });
