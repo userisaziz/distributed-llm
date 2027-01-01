@@ -66,7 +66,34 @@ export default {
       return json({ok:ready,ready,modelId:manifest.modelId,tokenizer:!!manifest.tokenizer,embedding:!!manifest.embedding,outputNorm:!!manifest.outputNorm,outputHead:!!manifest.outputHead},ready?200:503);
     }
     if(request.method==="POST"&&url.pathname==="/v1/chat"){
-      const body=await request.json();
+      if(env.REQUIRE_CHAT_AUTH==="true"||env.CHAT_TOKEN){
+        if(!env.CHAT_TOKEN||request.headers.get("authorization")!=="Bearer "+env.CHAT_TOKEN)return new Response("Unauthorized",{status:401});
+      }
+      const contentLength=Number(request.headers.get("content-length")||0);
+      if(contentLength>16384)return json({error:"request body exceeds 16 KiB"},413);
+      const rawBody=await request.text();
+      if(new TextEncoder().encode(rawBody).byteLength>16384)return json({error:"request body exceeds 16 KiB"},413);
+      let body;
+      try{body=JSON.parse(rawBody);}catch{return json({error:"request body must be valid JSON"},400);}
+      if(!body||typeof body!=="object"||Array.isArray(body))return json({error:"request body must be a JSON object"},400);
+      if(body.prompt!==undefined&&(typeof body.prompt!=="string"||body.prompt.length>8192))return json({error:"prompt must be a string of at most 8192 characters"},400);
+      if(body.messages!==undefined){
+        if(!Array.isArray(body.messages)||body.messages.length<1||body.messages.length>32)return json({error:"messages must contain between 1 and 32 entries"},400);
+        let total=0;
+        for(const message of body.messages){
+          if(!message||typeof message!=="object"||!["system","developer","user","assistant"].includes(message.role)||typeof message.content!=="string"||message.content.length>4096)return json({error:"each message must have a supported role and content of at most 4096 characters"},400);
+          total+=message.content.length;
+        }
+        if(total>8192)return json({error:"combined message content exceeds 8192 characters"},400);
+      }
+      const maxTokens=Number(body.max_new_tokens??body.maxNewTokens??64);
+      if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>128)return json({error:"max_new_tokens must be between 1 and 128"},400);
+      const temperature=Number(body.temperature??0);
+      if(!Number.isFinite(temperature)||temperature<0||temperature>2)return json({error:"temperature must be between 0 and 2"},400);
+      const topK=Number(body.top_k??0);
+      if(!Number.isSafeInteger(topK)||topK<0||topK>512)return json({error:"top_k must be between 0 and 512"},400);
+      const topP=Number(body.top_p??1);
+      if(!Number.isFinite(topP)||topP<=0||topP>1)return json({error:"top_p must be greater than 0 and at most 1"},400);
       const manifestKey=env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json",manifestObj=await env.WEIGHTS.get(manifestKey);
       if(!manifestObj)return json({error:"Qwen3 manifest is not finalized"},503);
       const manifest=await manifestObj.json();
@@ -99,7 +126,6 @@ export default {
           projectLogits:hidden=>projectVocabulary({bucket:env.WEIGHTS,chunks:manifest.outputHead.chunks,hidden,hiddenSize:manifest.hiddenSize,vocabSize:manifest.dimensions.vocabSize})
         });
         const maxNewTokens=Number(body.max_new_tokens??body.maxNewTokens??64);
-        if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>128)return json({error:"max_new_tokens must be between 1 and 128"},400);
         let text="",tokens=0;
         for await(const part of runtime.generate({messages:body.messages,prompt:body.prompt,maxNewTokens,maxContextLength:manifest.runtimeContextLength,temperature:body.temperature??0,topK:body.top_k??0,topP:body.top_p??1,sessionId})){text+=part.text;tokens++;}
         return json({ok:true,model:manifest.modelId,text,generatedTokens:tokens});
