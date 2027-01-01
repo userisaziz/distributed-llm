@@ -166,6 +166,7 @@ export default {
           sessionStarted=true;
           let current=embeddings;
           for(const descriptor of manifest.shards){
+            currentShard=descriptor.id;
             const target="https://qwen3-shard/v1/layers/forward?batch=1&shardId="+descriptor.id+"&sessionId="+sessionId+"&position="+startPosition;
             const response=await shard(env,descriptor.id).fetch(target,{method:"POST",headers:{"content-type":"application/octet-stream"},body:encodeBatch(current),signal:abortController.signal});
             if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("prefill shard "+descriptor.id+": "+(detail.error||"distributed prefill failed ("+response.status+")"));}
@@ -177,6 +178,7 @@ export default {
           sessionStarted=true;
           let current=hidden;
           for(const descriptor of manifest.shards){
+            currentShard=descriptor.id;
             const bytes=new Uint8Array(current.length*4),view=new DataView(bytes.buffer);
             for(let i=0;i<current.length;i++)view.setFloat32(i*4,current[i],true);
             const target="https://qwen3-shard/v1/layers/forward?shardId="+descriptor.id+"&sessionId="+sessionId+"&position="+position;
