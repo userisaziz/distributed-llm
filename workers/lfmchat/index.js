@@ -38,8 +38,8 @@ export default {
       const tokens = Number(body.tokens);
       if (![17, 128, 498].includes(tokens)) return new Response("tokens must be 17, 128, or 498", { status: 400 });
       const region = body.region === "apac" ? "apac" : "weur";
-      const tokId = region === "apac" ? "t-apac" : "t";
-      const aId = region === "apac" ? "lfm-a-apac" : "lfm-a-weur";
+      const tokId = "t-" + region + "-" + tokens;
+      const aId = "lfm-a-" + region + "-" + tokens;
       const ids = await env.TOK.get(env.TOK.idFromName(tokId), { locationHint: region }).benchmarkPrompt(tokens);
       const a = env.A.get(env.A.idFromName(aId), { locationHint: region });
       return a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region }) });
