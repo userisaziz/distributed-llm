@@ -1,0 +1,6 @@
+.env
+models/
+*.gguf
+/data/
+__pycache__/
+*.pyc
