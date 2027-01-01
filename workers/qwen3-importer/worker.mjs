@@ -162,19 +162,6 @@ export default {
         const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
         if(!env.QWEN3_BACKEND_TOKEN)return json({error:"native backend token is not configured"},503);
         const backendHeaders={"content-type":"application/json","authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN};
-        if(request.method==="GET"&&url.pathname==="/v1/text/health"){
-          const health=await fetch(base+"/health",{headers:{"authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN}});
-          const data=await health.json().catch(()=>({}));
-          return json({ok:health.ok&&data.ok===true,ready:health.ok&&data.ok===true,modelId:"Qwen3-4B",engine:"llama.cpp",reason:data.ok?undefined:"native_backend_unavailable"},health.ok?200:503);
-        }
-        if(request.method==="GET"){
-          const resume=url.pathname.match(/^\\/v1\\/jobs\\/([a-f0-9-]+)\\/events$/i);
-          if(resume){
-            const after=Math.max(0,Number(url.searchParams.get("after")||0));
-            const upstream=await fetch(base+"/v1/chat/jobs/"+resume[1]+"/events?after="+after,{headers:{"authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN}});
-            return new Response(upstream.body,{status:upstream.status,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no"}});
-          }
-        }
         const jobBody={messages:body.messages||[{role:"user",content:body.prompt}],model:"Qwen3-4B",max_tokens:requestedTokens,temperature,top_p:topP,top_k:topK,stream:true};
         const createdJob=await fetch(base+"/v1/chat/jobs",{method:"POST",headers:backendHeaders,body:JSON.stringify(jobBody)});
         const job=await createdJob.json().catch(()=>({}));
