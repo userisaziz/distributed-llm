@@ -1,5 +1,5 @@
 export function estimateKvBytes({ layers, kvHeads, headDim, contextTokens, bytesPerElement = 2 }) {
-  for ( (const [k, v] of Object.entries({ layers, kvHeads, headDim, contextTokens, bytesPerElement })) {
+  for (const [k, v] of Object.entries({ layers, kvHeads, headDim, contextTokens, bytesPerElement })) {
     if (!Number.isSafeInteger(v) || v <= 0) throw new RangeError(k + " must be a positive integer");
   }
   return layers * 2 * kvHeads * headDim * contextTokens * bytesPerElement;
