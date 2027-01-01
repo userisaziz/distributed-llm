@@ -18,6 +18,16 @@ This milestone borrows the *method* used by LookAtMyQuant, not its Python/MLX/CU
 - Generic contiguous layer-to-shard packing with configurable memory reserve.
 - GGUF architecture metadata normalization for Qwen3, Qwen2, Llama, Mistral, Gemma, Phi-3 and DeepSeek2 identifiers. Only Qwen3 is currently connected to a Worker execution adapter.
 
+## CLI
+
+The allocation tool can be run with Node.js without adding dependencies:
+
+\`\`\`sh
+node scripts/build-quantization-plan.mjs tensor-inventory.json paired-logits.jsonl 120000000 quantization-plan.json
+\`\`\`
+
+The inventory is a JSON object containing the parsed GGUF tensor descriptors (names, shapes, source dtype and source byte lengths). The JSONL file contains paired reference/candidate vocabulary logits, one record per next-token position and per tensor/dtype intervention. This CLI computes calibration metrics and writes both the calibration report and allocation plan. It does not run model inference or convert tensor payloads.
+
 ## Important boundary
 The calibration API requires paired logits produced by actual reference and candidate model runs. This repository does not yet include a local reference backend or tensor requantization kernels. Therefore it cannot yet generate a real Qwen3-4B calibration report or converted mixed-precision checkpoint by itself. A conversion plan is not a converted model.
 
