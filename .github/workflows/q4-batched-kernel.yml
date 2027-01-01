@@ -1,0 +1,56 @@
+name: Q4 batched kernel build and test
+
+on:
+  push:
+    branches: [optimize/true-q4-batched-matmul]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Disassemble existing WASM kernels for layout reconstruction
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y wabt
+          # The legacy modules use SIMD; enable the full proposal set in WABT.
+          wasm2wat --enable-all workers/lfm-a/n.wasm -o /tmp/n.wat
+          # Keep the textual disassembly; WABT's objdump parser does not support
+          # every SIMD opcode emitted by the existing compiler.
+      - name: Upload legacy kernel disassembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-wasm-disassembly
+          path: |
+            /tmp/n.wat
+
+      - name: Native scalar-reference test
+        run: |
+          clang -O2 -Wall -Wextra -Werror -Iworkers/lfm-a -o /tmp/q4-test workers/lfm-a/q4-batch-test.c
+          /tmp/q4-test
+      - name: Compile WebAssembly kernel
+        run: |
+          clang --target=wasm32 -D__wasm__ -O3 -nostdlib \
+            -Wl,--no-entry -Wl,--import-memory -Wl,--export=q4_matmul_batch \
+            -o workers/lfm-a/q4-batch.wasm workers/lfm-a/q4-batch.c
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const bytes = await readFile('workers/lfm-a/q4-batch.wasm');
+          const mod = new WebAssembly.Module(bytes);
+          const names = WebAssembly.Module.exports(mod).map(x => x.name);
+          if (!names.includes('q4_matmul_batch')) throw new Error('missing q4_matmul_batch export');
+          const memory = new WebAssembly.Memory({ initial: 2 });
+          const instance = await WebAssembly.instantiate(mod, { env: { memory } });
+          if (typeof instance.exports.q4_matmul_batch !== 'function') throw new Error('kernel did not instantiate');
+          if (WebAssembly.Module.imports(mod).some(x => x.module === 'env' && x.name === 'memory') === false) throw new Error('kernel must import the shared linear memory');
+          console.log('WASM kernel compiled and exported successfully; bytes=' + bytes.length);
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q4-batched-kernel-wasm
+          path: workers/lfm-a/q4-batch.wasm
