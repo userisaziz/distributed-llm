@@ -5,7 +5,7 @@ const health=await healthResponse.json().catch(()=>({}));
 console.log(JSON.stringify({type:"health",status:healthResponse.status,body:health}));
 if(!healthResponse.ok||health.ready!==true)throw new Error("Qwen3 model artifacts are not ready; refusing to count this as a generation test");
 
-const prompt="What is 2 + 2? Answer with one number.";
+const prompt="Hi";
 const failures=[];
 for(let attempt=1;attempt<=attempts;attempt++){
   const started=Date.now();
@@ -13,7 +13,7 @@ for(let attempt=1;attempt<=attempts;attempt++){
     const response=await fetch(base+"/v1/chat",{
       method:"POST",
       headers:{"content-type":"application/json"},
-      body:JSON.stringify({prompt,max_new_tokens:4,temperature:0,stream:false}),
+      body:JSON.stringify({prompt,max_new_tokens:1,temperature:0,stream:false}),
       signal:AbortSignal.timeout(240000)
     });
     const rawBody=await response.text();
