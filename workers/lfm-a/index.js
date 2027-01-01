@@ -200,7 +200,7 @@ export class Shard extends DurableObject {
         return Response.json({ logits: Array.from(logits), first_token: firstToken, decode_logits: Array.from(decodeLogits) });
       } catch (e) {
         this.busy = 0;
-        return new Response("Logits diagnostic failed: " + e.message, { status: 500 });
+        return new Response("Logits diagnostic failed: " + e.message + "\n" + (e.stack || ""), { status: 500 });
       }
     }
     if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy with another reply, try again shortly.", { status: 503 });
