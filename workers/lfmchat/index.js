@@ -48,9 +48,9 @@ export default {
       const preparedApac = env.A.get(env.A.idFromName("lfm-a-parity-apac-" + tokens + "-" + session), { locationHint: "apac" });
       const reference = env.REF_A.get(env.REF_A.idFromName("lfm-a-parity-ref-" + tokens + "-" + session), { locationHint: "weur" });
       const [pw, pa, rr] = await Promise.all([
-        preparedWeur.fetch("https://prepared-weur/debug/logits", { method: "POST", body: JSON.stringify({ ids, region: "weur", session: session + "-weur" }) }),
-        preparedApac.fetch("https://prepared-apac/debug/logits", { method: "POST", body: JSON.stringify({ ids, region: "apac", session: session + "-apac" }) }),
-        reference.fetch("https://reference/debug/logits", { method: "POST", body: JSON.stringify({ ids, session: session + "-ref" }) })
+        preparedWeur.fetch("https://prepared-weur/debug/logits", { method: "POST", body: JSON.stringify({ ids, region: "weur", session: session + "-" + tokens + "-weur" }) }),
+        preparedApac.fetch("https://prepared-apac/debug/logits", { method: "POST", body: JSON.stringify({ ids, region: "apac", session: session + "-" + tokens + "-apac" }) }),
+        reference.fetch("https://reference/debug/logits", { method: "POST", body: JSON.stringify({ ids, session: session + "-" + tokens + "-ref" }) })
       ]);
       if (!pw.ok || !pa.ok || !rr.ok) {
         const [pwe, pae, re] = await Promise.all([pw.text(), pa.text(), rr.text()]);
@@ -103,7 +103,7 @@ export default {
         const ids = await env.TOK.get(env.TOK.idFromName(tokId), { locationHint: region }).benchmarkPrompt(tokens);
         if (ids.length !== tokens) throw new Error("tokenizer returned " + ids.length + " tokens, expected " + tokens);
         const a = env.A.get(env.A.idFromName(aId), { locationHint: region });
-        const response = await a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session }) });
+        const response = await a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session: session + "-" + tokens }) });
         if (!response.body) return new Response("generation response body missing", { status: 502 });
         const reader = response.body.getReader();
         let firstChunk = true;
