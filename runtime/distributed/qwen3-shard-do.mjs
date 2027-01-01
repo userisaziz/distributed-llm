@@ -4,7 +4,7 @@ import { Qwen3ShardExecutor } from "./qwen3-executor.mjs";
 import { projectVocabularyChunk } from "./qwen3-output.mjs";
 
 export class Qwen3LayerShardDO {
-  constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;this.outputChunkCache=new Map();}
+  constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;this.outputChunkCache=new Map();this.layerCache=new Map();this.layerLoadPromises=new Map();this.layerCacheBytes=0;}
   sessionKey(id){return "qwen3-session:"+id;}
   sessionTtl(){
     const configured=Number(this.env.SESSION_TTL_MS||900000);
@@ -53,20 +53,47 @@ export class Qwen3LayerShardDO {
     if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
     // Keep only the descriptor resident; weights are fetched one layer at a time.
     this.loaded={modelId:this.manifest.modelId,shardId,firstLayer:descriptor.firstLayer,lastLayerExclusive:descriptor.lastLayerExclusive,tensors:Object.create(null),weightBytes:0};
+    this.layerCache=new Map();this.layerLoadPromises=new Map();this.layerCacheBytes=0;
     this.executor=new Qwen3ShardExecutor(this.manifest);
     return this.loaded;
   }
-  async forwardLayers(shardId,hidden,position,kv){
-    if(!Array.isArray(this.manifest?.shards))return this.executor.forward({shard:this.loaded,hidden,position,kv});
+  async getLayerWeights(shardId,layer){
+    const cached=this.layerCache.get(layer);
+    if(cached)return cached;
+    let pending=this.layerLoadPromises.get(layer);
+    if(!pending){
+      pending=loadAssignedLayer({bucket:this.env.WEIGHTS,manifest:this.manifest,shardId,layer});
+      this.layerLoadPromises.set(layer,pending);
+    }
+    try{
+      const loaded=await pending;
+      const budget=Number(this.env.QWEN3_LAYER_CACHE_BYTES||80*1024*1024);
+      if(this.layerCacheBytes+loaded.weightBytes<=budget){
+        this.layerCache.set(layer,loaded);
+        this.layerCacheBytes+=loaded.weightBytes;
+        if(this.loaded)this.loaded.weightBytes=this.layerCacheBytes;
+      }
+      return loaded;
+    }finally{this.layerLoadPromises.delete(layer);}
+  }
+  async forwardBatchLayers(shardId,hiddenBatch,startPosition,kv){
+    if(!Array.isArray(this.manifest?.shards)){
+      return hiddenBatch.map((hidden,i)=>this.executor.forward({shard:this.loaded,hidden,position:startPosition+i,kv}));
+    }
     const descriptor=this.manifest.shards.find(x=>x.id===shardId);
     if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
-    let current=hidden;
+    let current=hiddenBatch.map(x=>new Float32Array(x));
     for(let layer=descriptor.firstLayer;layer<descriptor.lastLayerExclusive;layer++){
-      const loaded=await loadAssignedLayer({bucket:this.env.WEIGHTS,manifest:this.manifest,shardId,layer});
-      current=this.executor.forward({shard:loaded,hidden:current,position,kv});
-      // Do not retain layer weight buffers after computation; KV remains in session state.
+      const loaded=await this.getLayerWeights(shardId,layer);
+      for(let token=0;token<current.length;token++){
+        current[token]=this.executor.forward({shard:loaded,hidden:current[token],position:startPosition+token,kv});
+      }
     }
     return current;
+  }
+  async forwardLayers(shardId,hidden,position,kv){
+    const result=await this.forwardBatchLayers(shardId,[hidden],position,kv);
+    return result[0];
   }
   async fetch(request){
     const url=new URL(request.url);
@@ -141,16 +168,19 @@ export class Qwen3LayerShardDO {
       }
       if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential prefill batch position"},{status:409});
       const inputView=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),output=new Uint8Array(bytes.byteLength),outputView=new DataView(output.buffer);
+      const hiddenBatch=[];
       for(let token=0;token<count;token++){
         const hidden=new Float32Array(width),base=token*vectorBytes;
         for(let i=0;i<width;i++){hidden[i]=inputView.getFloat32(base+i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"prefill batch contains a non-finite value"},{status:400});}
-        const result=await this.forwardLayers(shard.shardId,hidden,body.position+token,state.kv);
-        for(let i=0;i<width;i++)outputView.setFloat32(base+i*4,result[i],true);
-        state.lastPosition=body.position+token;state.lastActivity=Date.now();
+        hiddenBatch.push(hidden);
       }
+      const nextKv=structuredClone(state.kv);
+      const results=await this.forwardBatchLayers(shard.shardId,hiddenBatch,body.position,nextKv);
+      for(let token=0;token<count;token++)for(let i=0;i<width;i++)outputView.setFloat32(token*vectorBytes+i*4,results[token][i],true);
+      state.kv=nextKv;state.lastPosition=body.position+count-1;state.lastActivity=Date.now();
       state.lastRequest={kind:"batch",position:body.position,count,output:output.slice()};
       await this.saveSession(body.sessionId,state);
-      return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count)}});
+      return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count),"x-layer-cache-bytes":String(this.layerCacheBytes)}});
     }
     let body,hiddenInput;
     if(binary){
@@ -191,8 +221,9 @@ export class Qwen3LayerShardDO {
       state={lastPosition:-1,createdAt:Date.now(),lastActivity:Date.now(),kv:Object.create(null)};
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
-    const hidden=await this.forwardLayers(shard.shardId,hiddenInput,body.position,state.kv);
-    state.lastPosition=body.position;state.lastActivity=Date.now();
+    const nextKv=structuredClone(state.kv);
+    const hidden=await this.forwardLayers(shard.shardId,hiddenInput,body.position,nextKv);
+    state.kv=nextKv;state.lastPosition=body.position;state.lastActivity=Date.now();
     let responseBody;
     if(binary){
       const bytes=new Uint8Array(hidden.length*4),view=new DataView(bytes.buffer);
