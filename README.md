@@ -93,3 +93,24 @@ blocks + 55.1 MB of Q6_K embedding, B streams 2.4 MB + 65.0 MB. Three fixes, che
    shard memcpy instead of compute.
 3. Ship those images as Workers **static assets** (25 MiB per file on Free) so a waking shard
    reads its weights from local disk instead of Hugging Face.
+
+
+## Prepared weights in R2 (migration branch)
+
+The `feat/r2-prepared-weights` branch moves GGUF parsing, Q6_K-to-Q4_0 embedding conversion, and Q4_0 WASM repacking into a one-time offline preparation step. The shard Workers then load the already-packed shard artifacts from the `distributed-llm-weights` R2 bucket; the tokenizer reads its extracted vocabulary/merges JSON from the same bucket.
+
+The artifact builder is:
+
+```sh
+node scripts/prepare-weights.mjs
+```
+
+It writes `artifacts/weights/v1/{manifest.json,shard-a.bin,shard-b.bin,tokenizer.json}`. The manifest records tensor offsets, lengths, matrix dimensions, and SHA-256 digests. The shard loader reads only the required byte ranges from R2 and does not call Hugging Face or `repack()` during startup.
+
+To run the manual GitHub Actions upload workflow, add these repository Actions secrets:
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+
+Use an R2 S3 token scoped only to the `distributed-llm-weights` bucket with object read/write permissions. Then run **Actions → Prepare and upload model weights → Run workflow**. The upload workflow does not deploy Workers. Deploy only after the generated artifacts have been validated against the original runtime and tokenizer.
+
+The R2 bucket is in APAC. The production Workers have not been changed by this branch.
