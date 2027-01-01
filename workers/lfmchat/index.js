@@ -17,8 +17,8 @@ out.textContent+="\\n("+Math.round(performance.now()-s)+" ms)"}catch(x){out.text
 
 const BENCH_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFM Staging Benchmark</title><style>
 body{font:16px system-ui;max-width:760px;margin:32px auto;padding:0 16px}button,select{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#2563eb;color:white;font:inherit}button:disabled{opacity:.5}pre{white-space:pre-wrap;background:#8882;padding:14px;border-radius:10px;min-height:180px}
-</style></head><body><h2>LFM staging benchmark</h2><p>Runs exact input-context lengths (including the chat template) with an 8-token output cap. Run once cold, then again warm.</p><label>Placement <select id="region"><option value="weur">Western Europe (existing baseline)</option><option value="apac">APAC (new staging objects)</option></select></label><div><button data-n="17">17 tokens</button><button data-n="128">128 tokens</button><button data-n="498">498 tokens</button><button id="all">Run all</button></div><pre id="out">Ready.</pre><script>
-const out=document.querySelector("#out"),buttons=[...document.querySelectorAll("button")];
+</style></head><body><h2>LFM staging benchmark</h2><p>Runs exact input-context lengths (including the chat template) with an 8-token output cap. Run once cold, then again warm.</p><label>Placement <select id="region"><option value="weur">Western Europe (existing baseline)</option><option value="apac">APAC (new staging objects)</option></select></label><div><button data-n="17">17 tokens</button><button data-n="128">128 tokens</button><button data-n="498">498 tokens</button><button id="all">Run all</button></div><pre id="out">Ready.</pre><h3>Full-logits parity vs original runtime</h3><p>Compares the 65,536 logits from the R2 runtime against the original GGUF-loading runtime.</p><div><button data-parity="17">Compare 17</button><button data-parity="128">Compare 128</button><button data-parity="498">Compare 498</button></div><pre id="parity">Ready.</pre><script>
+const out=document.querySelector("#out"),parityOut=document.querySelector("#parity"),buttons=[...document.querySelectorAll("button")];
 async function run(n){buttons.forEach(b=>b.disabled=true);const region=document.querySelector("#region").value;out.textContent+="\\n\\n"+region+" / "+n+" input tokens: ";
 try{const start=performance.now(),r=await fetch("/api/benchmark",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n,region:document.querySelector("#region").value})});if(!r.ok)throw new Error("HTTP "+r.status);const reader=r.body.getReader(),dec=new TextDecoder();let first=null,body="";
 for(;;){const x=await reader.read();if(x.done)break;if(first===null)first=performance.now();body+=dec.decode(x.value,{stream:true});}
@@ -26,11 +26,56 @@ const end=performance.now(),m=body.match(/\\[(\\d+) tokens(?:, ([\\d.]+) tok\\/s
 }catch(e){out.textContent+="ERROR "+e.message;}buttons.forEach(b=>b.disabled=false);}
 buttons.filter(b=>b.dataset.n).forEach(b=>b.onclick=()=>run(+b.dataset.n));
 document.querySelector("#all").onclick=async()=>{for(const n of [17,128,498])await run(n)};
+async function compare(n){buttons.forEach(b=>b.disabled=true);parityOut.textContent="Comparing "+n+"-token logits against the original runtime...";
+try{const r=await fetch("/api/logits",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n})});const data=await r.json();if(!r.ok)throw new Error(data.error||("HTTP "+r.status));parityOut.textContent=JSON.stringify(data,null,2);}
+catch(e){parityOut.textContent="ERROR "+e.message;}buttons.forEach(b=>b.disabled=false);}
+document.querySelectorAll("[data-parity]").forEach(b=>b.onclick=()=>compare(+b.dataset.parity));
 </script></body></html>`;
 
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/api/logits" && request.method === "POST") {
+      if (new URL(request.url).hostname !== "lfmchat-staging.azizadnan370.workers.dev") return new Response("staging only", { status: 404 });
+      let body;
+      try { body = await request.json(); } catch { return Response.json({ error: "invalid JSON" }, { status: 400 }); }
+      const tokens = Number(body.tokens);
+      if (![17, 128, 498].includes(tokens)) return Response.json({ error: "tokens must be 17, 128, or 498" }, { status: 400 });
+      const ids = await env.TOK.get(env.TOK.idFromName("t-parity-" + tokens), { locationHint: "weur" }).benchmarkPrompt(tokens);
+      const session = "parity-" + tokens;
+      const prepared = env.A.get(env.A.idFromName("lfm-a-parity-" + tokens), { locationHint: "weur" });
+      const reference = env.REF_A.get(env.REF_A.idFromName("lfm-a-parity-" + tokens), { locationHint: "weur" });
+      const payload = JSON.stringify({ ids, region: "weur", session });
+      const [p, r] = await Promise.all([
+        prepared.fetch("https://prepared/debug/logits", { method: "POST", body: payload }),
+        reference.fetch("https://reference/debug/logits", { method: "POST", body: JSON.stringify({ ids, session }) })
+      ]);
+      if (!p.ok || !r.ok) {
+        const [pe, re] = await Promise.all([p.text(), r.text()]);
+        return Response.json({ error: "logits endpoint failed", prepared_status: p.status, reference_status: r.status, prepared_error: pe, reference_error: re }, { status: 502 });
+      }
+      const [pv, rv] = await Promise.all([p.json(), r.json()]);
+      const x = pv.logits, y = rv.logits;
+      if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return Response.json({ error: "logit vector mismatch", prepared_length: x?.length, reference_length: y?.length }, { status: 502 });
+      let maxAbs = 0, maxRel = 0, sumSq = 0, dot = 0, normX = 0, normY = 0, topX = 0, topY = 0;
+      const top = (v) => { const a = []; for (let i = 0; i < v.length; i++) { let at = a.length; while (at > 0 && v[i] > v[a[at - 1]]) at--; if (at < 5) { a.splice(at, 0, i); if (a.length > 5) a.pop(); } } return a; };
+      for (let i = 0; i < x.length; i++) {
+        const d = x[i] - y[i], ad = Math.abs(d);
+        if (ad > maxAbs) maxAbs = ad;
+        const rel = ad / Math.max(Math.abs(y[i]), 1e-8);
+        if (rel > maxRel) maxRel = rel;
+        sumSq += d * d; dot += x[i] * y[i]; normX += x[i] * x[i]; normY += y[i] * y[i];
+        if (x[i] > x[topX]) topX = i;
+        if (y[i] > y[topY]) topY = i;
+      }
+      const tx = top(x), ty = top(y), overlap = tx.filter(i => ty.includes(i)).length;
+      return Response.json({
+        input_tokens: tokens, logits: x.length, max_abs_diff: maxAbs,
+        rms_diff: Math.sqrt(sumSq / x.length), max_relative_diff: maxRel,
+        cosine_similarity: dot / Math.sqrt(normX * normY), top1_match: topX === topY,
+        prepared_top1: topX, reference_top1: topY, top5_overlap: overlap
+      });
+    }
     if (pathname === "/api/benchmark" && request.method === "POST") {
       if (new URL(request.url).hostname !== "lfmchat-staging.azizadnan370.workers.dev") return new Response("staging only", { status: 404 });
       let body;
