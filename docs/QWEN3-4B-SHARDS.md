@@ -18,7 +18,9 @@ The initial importer caps shard weights at 80 MiB, reserves 48 MiB for runtime/s
 
 ## Deploy isolated staging Worker
 
-From the repository root:
+The isolated Worker has now been uploaded as `qwen3-4b-shards-staging`, and its workers.dev subdomain is enabled at `https://qwen3-4b-shards-staging.azizadnan370.workers.dev`. The R2 and Durable Object bindings are provisioned. The `IMPORT_TOKEN` secret has not been provisioned from this session, so protected import endpoints remain locked until an operator sets it.
+
+From the repository root (only needed to rotate/redeploy):
 
 ```sh
 npx wrangler deploy --config workers/qwen3-importer/wrangler.toml
