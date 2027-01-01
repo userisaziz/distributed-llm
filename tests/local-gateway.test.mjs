@@ -9,7 +9,10 @@ async function listen(server) {
   return server.address().port;
 }
 async function close(server) {
-  if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  if (!server.listening) return;
+  const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  server.closeAllConnections?.();
+  await closed;
 }
 
 test("local gateway serves UI and relays models and streamed chat without exposing a public bind", async () => {
