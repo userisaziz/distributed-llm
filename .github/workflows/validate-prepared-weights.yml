@@ -2,7 +2,7 @@ name: Validate prepared weights
 
 on:
   push:
-    branches: [feat/r2-prepared-weights]
+    branches: [feat/r2-prepared-weights-ready]
     paths:
       - "scripts/prepare-weights.mjs"
       - "scripts/validate-prepared-weights.mjs"
