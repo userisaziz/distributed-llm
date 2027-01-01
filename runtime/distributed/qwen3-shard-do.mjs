@@ -16,6 +16,16 @@ export class Qwen3LayerShardDO {
   async fetch(request){
     const url=new URL(request.url);
     if(request.method==="GET"&&url.pathname==="/health"){const shardId=Number(url.searchParams.get("shardId")||0);const s=await this.load(shardId);return Response.json({ok:true,modelId:s.modelId,shardId:s.shardId,firstLayer:s.firstLayer,lastLayerExclusive:s.lastLayerExclusive,loadedTensorCount:Object.keys(s.tensors).length,loadedWeightBytes:s.weightBytes,activeSessions:this.sessions.size});}
+    if(request.method==="POST"&&url.pathname==="/v1/session/close"){
+      const body=await request.json();
+      if(typeof body.sessionId!=="string")return Response.json({error:"invalid sessionId"},{status:400});
+      this.sessions.delete(body.sessionId);
+      if(this.loaded&&this.loaded.shardId+1<this.manifest.shards.length&&this.env.SHARDS){
+        const next=this.env.SHARDS.get(this.env.SHARDS.idFromName(this.manifest.modelId+":shard:"+String(this.loaded.shardId+1)));
+        await next.fetch("https://qwen3-shard/v1/session/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId:body.sessionId})});
+      }
+      return Response.json({ok:true});
+    }
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
     const body=await request.json();
     if(typeof body.sessionId!=="string"||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.sessionId))return Response.json({error:"invalid sessionId"},{status:400});
