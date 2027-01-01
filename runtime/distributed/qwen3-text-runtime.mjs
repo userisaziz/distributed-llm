@@ -6,7 +6,7 @@ export class Qwen3TextRuntime {
     if(!tokenizer||typeof tokenizer.encode!=="function"||typeof tokenizer.decode!=="function")throw new TypeError("Qwen3 tokenizer is required");
     this.tokenizer=tokenizer;this.embedToken=embedToken;this.forwardLayers=forwardLayers;this.projectLogits=projectLogits;this.finalNorm=finalNorm;this.defaults=defaults;
   }
-  async *generate({messages,prompt,maxNewTokens=128,temperature=0,topK=0,topP=1,stopTokenIds=[],sessionId,signal}={}){
+  async *generate({messages,prompt,maxNewTokens=128,maxContextLength=4096,temperature=0,topK=0,topP=1,stopTokenIds=[],sessionId,signal}={}){
     if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>4096)throw new RangeError("maxNewTokens must be between 1 and 4096");
     if((messages===undefined)===(prompt===undefined))throw new TypeError("provide exactly one of messages or prompt");
     const text=messages?formatQwen3Chat(messages):prompt;
