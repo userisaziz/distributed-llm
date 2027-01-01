@@ -100,5 +100,32 @@ export class Qwen3Tokenizer {
     }
     return text+flush();
   }
+  createDecoder({skipSpecialTokens=false}={}){
+    const streamDecoder=new TextDecoder("utf-8",{fatal:false});
+    let closed=false;
+    return {
+      push:(id)=>{
+        if(closed)throw new Error("token decoder is already closed");
+        if(!Number.isInteger(id)||id<0||id>=this.tokens.length)throw new RangeError("token id out of range: "+id);
+        const token=this.tokens[id];
+        if(this.specialToId.has(token)){
+          const prefix=streamDecoder.decode();
+          return prefix+(skipSpecialTokens?"":token);
+        }
+        if(this.addedToId.has(token))return streamDecoder.decode()+token;
+        const bytes=new Uint8Array([...token].map(ch=>{
+          const byte=decoder.get(ch.codePointAt(0));
+          if(byte===undefined)throw new Error("cannot decode non-byte token "+JSON.stringify(token));
+          return byte;
+        }));
+        return streamDecoder.decode(bytes,{stream:true});
+      },
+      finish:()=>{
+        if(closed)return "";
+        closed=true;
+        return streamDecoder.decode();
+      }
+    };
+  }
 }
 export {toByteAlphabet,mergeBpe};
