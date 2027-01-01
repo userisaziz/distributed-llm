@@ -1,0 +1,16 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://distributed-llm.local/schemas/model-manifest.v1.json",
+  "title":"Distributed LLM model manifest","type":"object","additionalProperties":false,
+  "required":["schemaVersion","modelId","architecture","format","quantization","tokenizer","dimensions","contextLength","tensors","shards"],
+  "properties":{
+    "schemaVersion":{"const":1},"modelId":{"type":"string","minLength":1},"architecture":{"type":"string","minLength":1},
+    "format":{"enum":["gguf","safetensors","prepared"]},"quantization":{"type":"string","minLength":1},
+    "tokenizer":{"type":"object","required":["format","artifact"],"properties":{"format":{"enum":["sentencepiece","bpe","tiktoken","qwen-bpe","custom"]},"artifact":{"type":"string","minLength":1},"chatTemplate":{"type":"string"}},"additionalProperties":false},
+    "dimensions":{"type":"object","required":["layers","hiddenSize","attentionHeads","kvHeads","headDim","intermediateSize","vocabSize"],"properties":{"layers":{"type":"integer","minimum":1},"hiddenSize":{"type":"integer","minimum":1},"attentionHeads":{"type":"integer","minimum":1},"kvHeads":{"type":"integer","minimum":1},"headDim":{"type":"integer","minimum":1},"intermediateSize":{"type":"integer","minimum":1},"vocabSize":{"type":"integer","minimum":1}},"additionalProperties":false},
+    "contextLength":{"type":"integer","minimum":1},
+    "tensors":{"type":"array","items":{"type":"object","required":["name","shape","dtype"],"properties":{"name":{"type":"string"},"shape":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1},"dtype":{"type":"string"},"quantization":{"type":"string"},"offset":{"type":"integer","minimum":0},"length":{"type":"integer","minimum":1},"shard":{"type":"integer","minimum":0}},"additionalProperties":false}},
+    "shards":{"type":"array","minItems":1,"items":{"type":"object","required":["id","weightBytes"],"properties":{"id":{"type":"integer","minimum":0},"weightBytes":{"type":"integer","minimum":1},"locationHint":{"type":"string"},"artifact":{"type":"string"}},"additionalProperties":false}},
+    "capabilities":{"type":"array","items":{"enum":["streaming","batch-prefill","gqa","sliding-window","hybrid-attention","tool-calls"]}}
+  }
+}

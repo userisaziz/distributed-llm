@@ -1,0 +1,25 @@
+name = "qwen3-4b-shards-staging"
+main = "worker.mjs"
+compatibility_date = "2026-12-30"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+MODEL_MANIFEST_KEY = "qwen3-4b-q4km/v1/manifest.json"
+QWEN3_LAYER_COUNT = "36"
+MAX_SESSIONS = "1"
+
+[[r2_buckets]]
+binding = "WEIGHTS"
+bucket_name = "distributed-llm-weights"
+
+[[durable_objects.bindings]]
+name = "SHARDS"
+class_name = "Qwen3LayerShardDO"
+
+[[durable_objects.bindings]]
+name = "IMPORTERS"
+class_name = "Qwen3CheckpointImporterDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Qwen3LayerShardDO", "Qwen3CheckpointImporterDO"]
