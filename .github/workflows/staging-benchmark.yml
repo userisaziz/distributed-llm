@@ -42,8 +42,9 @@ jobs:
           for (const region of ['weur', 'apac']) {
             for (const tokens of [17, 128, 498]) {
               for (const pass of ['cold', 'warm']) {
-                const { text, elapsed } = await post('/api/benchmark', { tokens, region });
+                const { text, elapsed } = await post('/api/benchmark', { tokens, region, session: process.env.RUN_SESSION });
                 const match = text.match(/\[(\d+) tokens(?:, ([\d.]+) tok\/s)?\]/);
+                if (!match || Number(match[1]) < 1) throw new Error('benchmark generated no tokens for ' + region + '/' + tokens + '/' + pass + ': ' + text.slice(0, 300));
                 const item = {
                   type: 'benchmark', region, input_tokens: tokens, pass,
                   wall_ms: Number(elapsed.toFixed(1)),
@@ -60,7 +61,7 @@ jobs:
           // Compare the full 65,536-logit vector against the original GGUF runtime.
           for (const tokens of [17, 128, 498]) {
             for (const pass of ['cold', 'warm']) {
-              const { text, elapsed } = await post('/api/logits', { tokens });
+              const { text, elapsed } = await post('/api/logits', { tokens, session: process.env.RUN_SESSION });
               const metrics = JSON.parse(text);
               const item = {
                 type: 'logits_parity', input_tokens: tokens, pass,
