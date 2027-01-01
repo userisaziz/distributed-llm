@@ -8,18 +8,33 @@
   "compatibility_flags": [],
   "usage_model": "standard",
   "bindings": [
-    { "type": "plain_text", "name": "ROLE", "text": "B" },
+    {
+      "type": "plain_text",
+      "name": "ROLE",
+      "text": "B"
+    },
     {
       "type": "durable_object_namespace",
       "name": "SELF",
       "class_name": "Shard",
       "namespace_id": "3ee083b2ea4a44668842bc724b7d6ff9"
+    },
+    {
+      "type": "r2_bucket",
+      "name": "WEIGHTS",
+      "bucket_name": "distributed-llm-weights"
     }
   ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
-    "logs": { "enabled": true, "persist": true, "invocation_logs": true },
-    "traces": { "enabled": false }
+    "logs": {
+      "enabled": true,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
   }
 }
