@@ -172,10 +172,14 @@ export class Shard extends DurableObject {
     const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
     const b = this.env.B.get(this.env.B.idFromName(bName), { locationHint: region });
     this.reset();
-    // Keep the complete prefill in one B RPC so its KV/conv state is not split across invocations.
-    const buf = new ArrayBuffer(ids.length * 4096), view = new Float32Array(buf);
-    for (let i = 0; i < ids.length; i++) view.set(this.layers(this.embed(ids[i]), i), i * 1024);
-    const last = await b.prefillBuf(buf, ids.length, 0);
+    // Preserve the original 64-token RPC chunking while keeping a stable B DO per region/session.
+    let last = null;
+    for (let at = 0; at < ids.length; at += 64) {
+      const n = Math.min(64, ids.length - at);
+      const buf = new ArrayBuffer(n * 4096), view = new Float32Array(buf);
+      for (let i = 0; i < n; i++) view.set(this.layers(this.embed(ids[at + i]), at + i), i * 1024);
+      last = await b.prefillBuf(buf, n, at);
+    }
     return last;
   }
   async step(id, pos, wantLogits, region = "weur", session = null) {
