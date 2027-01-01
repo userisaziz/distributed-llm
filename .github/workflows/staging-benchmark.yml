@@ -6,6 +6,10 @@ on:
       - feat/r2-prepared-weights-ready
   workflow_dispatch:
 
+concurrency:
+  group: staging-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
