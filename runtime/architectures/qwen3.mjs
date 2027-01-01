@@ -12,6 +12,7 @@ const qwen3 = {
     return [
       { op: "rmsnorm", input: "hidden", weights: "input_layernorm" },
       { op: "qkv_projection", layout: "qwen3-gqa", queryHeads: manifest.dimensions.attentionHeads, kvHeads: manifest.dimensions.kvHeads, headDim: manifest.dimensions.headDim },
+      { op: "rmsnorm", target: "query", weights: "q_norm" }, { op: "rmsnorm", target: "key", weights: "k_norm" },
       { op: "rope", position: "absolute" }, { op: "causal_attention", cache: "session-kv" },
       { op: "residual_add" }, { op: "rmsnorm", weights: "post_attention_layernorm" },
       { op: "mlp_gate_up", activation: "silu" }, { op: "mlp_down" }, { op: "residual_add" }
