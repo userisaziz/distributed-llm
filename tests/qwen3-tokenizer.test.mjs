@@ -19,3 +19,18 @@ test("special tokens are preserved and can be skipped on decode",()=>{
   assert.equal(tokenizer.decode(ids),"hi<|im_end|>");
   assert.equal(tokenizer.decode(ids,{skipSpecialTokens:true}),"hi");
 });
+
+test("user-defined added tokens are encoded atomically and decoded literally",()=>{
+  const chars=[...toByteAlphabet("hello")],tokens=[...new Set(chars),"<tool_call>"];
+  const id=tokens.length-1,tokenizer=new Qwen3Tokenizer({tokens,addedTokens:{"<tool_call>":id}});
+  const ids=tokenizer.encode("hello<tool_call>");
+  assert.equal(ids.at(-1),id);
+  assert.equal(tokenizer.decode(ids),"hello<tool_call>");
+});
+test("GGUF token types distinguish control tokens from user-defined tokens",()=>{
+  const tokens=[...new Set(toByteAlphabet("x")),"<|im_end|>","<tool_call>"];
+  const metadata={"tokenizer.ggml.tokens":tokens,"tokenizer.ggml.merges":[],"tokenizer.ggml.token_type":[...new Array(tokens.length-2).fill(1),3,4]};
+  const tokenizer=Qwen3Tokenizer.fromGGUFMetadata(metadata);
+  assert.equal(tokenizer.decode(tokenizer.encode("x<tool_call><|im_end|>")),"x<tool_call><|im_end|>");
+  assert.equal(tokenizer.decode(tokenizer.encode("x<|im_end|>"),{skipSpecialTokens:true}),"x");
+});
