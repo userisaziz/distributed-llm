@@ -71,7 +71,7 @@ export class Qwen3CheckpointImporterDO{
       if(!obj)return Response.json({error:"layer "+layer+" has not been imported"},{status:409});
       layerRecords.push(await obj.json());
     }
-    const plan=planQwen3LayerShards({layerTensorBytes:layerRecords.map(x=>x.weightBytes),maxWeightBytes:92*1024*1024,runtimeReserveBytes:28*1024*1024,memoryLimitBytes:128*1024*1024});
+    const plan=planQwen3LayerShards({layerTensorBytes:layerRecords.map(x=>x.weightBytes),maxWeightBytes:80*1024*1024,runtimeReserveBytes:48*1024*1024,memoryLimitBytes:128*1024*1024});
     const shards=plan.shards.map(s=>({id:s.id,firstLayer:s.firstLayer,lastLayerExclusive:s.lastLayerExclusive,weightBytes:s.weightBytes,tensors:layerRecords.slice(s.firstLayer,s.lastLayerExclusive).flatMap(x=>x.tensors)}));
     const manifest={schemaVersion:1,modelId:"Qwen/Qwen3-4B-GGUF:Q4_K_M",architecture:"qwen3",format:"gguf",quantization:"Q4_K_M",layerCount:cfg.layers,hiddenSize:cfg.hiddenSize,dimensions:cfg,contextLength:cfg.contextLength,runtimeContextLength:1024,ropeTheta:cfg.ropeTheta,rmsNormEpsilon:cfg.rmsNormEpsilon,bucketPrefix:PREFIX,source:{url:MODEL_URL,bytes:2497280256,formatVersion:parsed.version},shards};
     await this.env.WEIGHTS.put(PREFIX+"/manifest.json",JSON.stringify(manifest),{httpMetadata:{contentType:"application/json"}});
