@@ -111,7 +111,17 @@ export class Qwen3CheckpointImporterDO{
       return {dtype:tensor.typeName,shape:tensor.shape,rowBytes,chunks};
     };
     const embeddingDescriptor=makeChunks(embedding,"embedding",32768);
-    const outputDescriptor=output?makeChunks(output,"output",8192):{...embeddingDescriptor,tied:true};
+    let outputDescriptor;
+    if(output)outputDescriptor=makeChunks(output,"output",8192);
+    else{
+      const projectionRows=Math.max(1,Math.min(8192,Math.floor((32*1024*1024)/embeddingDescriptor.rowBytes)));
+      const chunks=[];
+      for(const source of embeddingDescriptor.chunks)for(let row=0;row<source.rowCount;row+=projectionRows){
+        const rowCount=Math.min(projectionRows,source.rowCount-row);
+        chunks.push({firstToken:source.firstToken+row,rowCount,offset:row*embeddingDescriptor.rowBytes,byteLength:rowCount*embeddingDescriptor.rowBytes,objectKey:source.objectKey,dtype:embeddingDescriptor.dtype});
+      }
+      outputDescriptor={dtype:embeddingDescriptor.dtype,shape:embeddingDescriptor.shape,rowBytes:embeddingDescriptor.rowBytes,tied:true,chunks};
+    }
     const plan={tokenizerKey,embedding:embeddingDescriptor,outputNorm:{dtype:norm.typeName,shape:norm.shape,objectKey:normKey,byteLength:norm.byteLength},outputHead:outputDescriptor,tasks};
     await this.env.WEIGHTS.put(GLOBAL_TASKS_KEY,JSON.stringify(plan),{httpMetadata:{contentType:"application/json"}});
     await this.env.WEIGHTS.put(GLOBAL_PROGRESS_KEY,JSON.stringify({next:0,done:tasks.length===0}),{httpMetadata:{contentType:"application/json"}});
