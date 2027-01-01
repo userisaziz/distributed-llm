@@ -158,7 +158,7 @@ export class Qwen3LayerShardDO {
     if(hiddenInput.length!==this.manifest.hiddenSize)return Response.json({error:"hidden state width mismatch"},{status:400});
     const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength);
     if(body.position>=maxContext)return Response.json({error:"runtime context limit reached; configured limit is "+maxContext},{status:413});
-    let state=this.sessions.get(body.sessionId);
+    let state=await this.getSession(body.sessionId);
     if(!state){
       if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
       const maxSessions=Number(this.env.MAX_SESSIONS||1);
@@ -167,7 +167,7 @@ export class Qwen3LayerShardDO {
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
     const hidden=this.executor.forward({shard,hidden:hiddenInput,position:body.position,kv:state.kv});
-    state.lastPosition=body.position;state.lastActivity=Date.now();this.sessions.set(body.sessionId,state);
+    state.lastPosition=body.position;state.lastActivity=Date.now();await this.saveSession(body.sessionId,state);
     // Each shard returns to the coordinator. The coordinator calls the next shard
     // directly, keeping Durable Object fetch depth constant instead of nesting
     // one DO fetch inside another (Cloudflare caps subrequest depth).
