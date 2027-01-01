@@ -31,7 +31,7 @@ export class Shard extends DurableObject {
     const shard = manifest.shards[A ? "a" : "b"];
     if (!shard || !Array.isArray(shard.groups)) throw new Error("prepared shard manifest missing");
     const stored = await this.env.WEIGHTS.head(shard.key);
-    if (!stored || stored.size !== shard.size) throw new Error("prepared shard size mismatch");
+    if (!stored || stored.size !== shard.size || stored.customMetadata?.sha256 !== shard.sha256) throw new Error("prepared shard size/checksum metadata mismatch");
     const e = new WebAssembly.Instance(kernel).exports;
     const base = e.memory.buffer.byteLength;
     let top = base;
