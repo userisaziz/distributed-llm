@@ -147,9 +147,31 @@ export default {
         }));
         return cleanupPromise;
       };
+      const encodeBatch=states=>{
+        const bytes=new Uint8Array(states.length*manifest.hiddenSize*4),view=new DataView(bytes.buffer);
+        for(let t=0;t<states.length;t++)for(let i=0;i<manifest.hiddenSize;i++)view.setFloat32((t*manifest.hiddenSize+i)*4,states[t][i],true);
+        return bytes;
+      };
+      const decodeBatch=(bytes,count)=>{
+        if(bytes.byteLength!==count*manifest.hiddenSize*4)throw new Error("shard returned an invalid prefill batch");
+        const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),states=[];
+        for(let t=0;t<count;t++){const hidden=new Float32Array(manifest.hiddenSize);for(let i=0;i<hidden.length;i++)hidden[i]=view.getFloat32((t*hidden.length+i)*4,true);states.push(hidden);}
+        return states;
+      };
       const runtime=new Qwen3TextRuntime({
         tokenizer,
         embedToken:id=>embeddingStore.get(id),
+        prefillLayers:async(embeddings,{startPosition})=>{
+          sessionStarted=true;
+          let current=embeddings;
+          for(const descriptor of manifest.shards){
+            const target="https://qwen3-shard/v1/layers/forward?batch=1&shardId="+descriptor.id+"&sessionId="+sessionId+"&position="+startPosition;
+            const response=await shard(env,descriptor.id).fetch(target,{method:"POST",headers:{"content-type":"application/octet-stream"},body:encodeBatch(current),signal:abortController.signal});
+            if(!response.ok){let detail={};try{detail=await response.json();}catch{}throw new Error("prefill shard "+descriptor.id+": "+(detail.error||"distributed prefill failed ("+response.status+")"));}
+            current=decodeBatch(new Uint8Array(await response.arrayBuffer()),embeddings.length);
+          }
+          return current;
+        },
         forwardLayers:async(hidden,{position})=>{
           sessionStarted=true;
           let current=hidden;
