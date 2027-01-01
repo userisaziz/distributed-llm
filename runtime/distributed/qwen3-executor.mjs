@@ -1,4 +1,4 @@
-import { decodeQ4KBlock } from "./q4k-matvec.mjs";
+import { decodeQ4KBlock, q4kMatvec } from "./q4k-matvec.mjs";
 
 function f16(h){const sign=(h&0x8000)?-1:1,e=(h>>>10)&31,m=h&1023;if(e===0)return sign*Math.pow(2,-14)*(m/1024);if(e===31)return m?NaN:sign*Infinity;return sign*Math.pow(2,e-15)*(1+m/1024);}
 function f32(bytes,offset){return new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getFloat32(offset,true);}
@@ -14,6 +14,7 @@ function matvec(t,x){
   const input=t.shape[0],output=t.shape[1],b=t.bytes;
   if(x.length!==input)throw new RangeError("matrix input dimension mismatch");
   const out=new Float32Array(output);
+  if(t.dtype==="Q4_K")return q4kMatvec({bytes:b,input:x,outputSize:output,inputSize:input});
   if(t.dtype==="Q4_K"||t.dtype==="Q6_K"){
     const blockBytes=t.dtype==="Q4_K"?144:210;
     if(input%256||b.length!==output*(input/256)*blockBytes)throw new RangeError("quantized matrix layout mismatch");
