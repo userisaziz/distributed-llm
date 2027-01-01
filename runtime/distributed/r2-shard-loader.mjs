@@ -39,3 +39,38 @@ export async function readJsonObject(bucket,key){
   const obj=await bucket.get(key);if(!obj)throw new Error("R2 object not found: "+key);
   return JSON.parse(decoder.decode(await obj.arrayBuffer()));
 }
+
+/**
+ * Load exactly one transformer layer from R2. This keeps the resident weight
+ * set bounded to a single layer instead of the complete multi-layer shard.
+ */
+export async function loadAssignedLayer({bucket,manifest,shardId,layer,verify:check=true}) {
+  const m=assertShardManifest(manifest), shard=getShardDescriptor(m,shardId);
+  if(!Number.isSafeInteger(layer)||layer<shard.firstLayer||layer>=shard.lastLayerExclusive) {
+    throw new RangeError("layer is outside the assigned shard");
+  }
+  const prefix="blk."+layer+".";
+  const selected=shard.tensors.filter(t=>t.name.startsWith(prefix));
+  if(!selected.length) throw new Error("manifest has no tensors for layer "+layer);
+  const tensors=Object.create(null);
+  if(selected.every(t=>typeof t.objectKey==="string")) {
+    let total=0;
+    for(const t of selected) {
+      const bytes=await fetchObject(bucket,t.objectKey,t.byteLength);
+      if(check) await verify(bytes,t.sha256,t.objectKey);
+      tensors[t.name]={dtype:t.dtype,shape:t.shape,bytes};
+      total+=bytes.byteLength;
+    }
+    return {modelId:m.modelId,shardId,firstLayer:layer,lastLayerExclusive:layer+1,tensors,weightBytes:total};
+  }
+  const object=await bucket.get(shard.objectKey);
+  if(!object) throw new Error("R2 tensor object is missing: "+shard.objectKey);
+  const bytes=asBytes(await object.arrayBuffer());
+  if(check) await verify(bytes,shard.sha256,shard.objectKey);
+  for(const t of selected) {
+    const end=t.offset+t.byteLength;
+    if(end>bytes.length) throw new RangeError("tensor range exceeds shard object: "+t.name);
+    tensors[t.name]={dtype:t.dtype,shape:t.shape,bytes:bytes.subarray(t.offset,end)};
+  }
+  return {modelId:m.modelId,shardId,firstLayer:layer,lastLayerExclusive:layer+1,tensors,weightBytes:selected.reduce((n,t)=>n+t.byteLength,0)};
+}
