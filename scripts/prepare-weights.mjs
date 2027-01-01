@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 
 const MODEL_URL = "https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/main/LFM2.5-230M-QAD-Q4_0.gguf";
 const OUT = resolve(process.argv[2] || "artifacts/weights/v1");
@@ -11,10 +11,10 @@ const fb = new Float32Array(1), ub = new Uint32Array(fb.buffer);
 const half = (x) => { fb[0] = x; const u = ub[0], e = ((u >>> 23) & 255) - 112; return e <= 0 ? 0 : ((u >>> 16) & 0x8000) | (e << 10) | ((u >>> 13) & 1023); };
 
 async function getRange(start, end) {
-  const r = await fetch(MODEL_URL, { headers: { Range: \`bytes=\${start}-\${end}\` } });
-  if (r.status !== 206) throw new Error(\`Hugging Face range \${start}-\${end} returned \${r.status}\`);
+  const r = await fetch(MODEL_URL, { headers: { Range: `bytes=${start}-${end}` } });
+  if (r.status !== 206) throw new Error(`Hugging Face range ${start}-${end} returned ${r.status}`);
   const bytes = new Uint8Array(await r.arrayBuffer());
-  if (bytes.length !== end - start + 1) throw new Error(\`Short source range \${start}-\${end}: \${bytes.length}\`);
+  if (bytes.length !== end - start + 1) throw new Error(`Short source range ${start}-${end}: ${bytes.length}`);
   return bytes;
 }
 function parseHeader(buf) {
