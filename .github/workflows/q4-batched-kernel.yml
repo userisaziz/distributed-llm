@@ -1,0 +1,39 @@
+name: Q4 batched kernel build and test
+
+on:
+  push:
+    branches: [optimize/true-q4-batched-matmul]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native scalar-reference test
+        run: |
+          clang -O2 -Wall -Wextra -Werror -Iworkers/lfm-a -o /tmp/q4-test workers/lfm-a/q4-batch-test.c
+          /tmp/q4-test
+      - name: Compile WebAssembly kernel
+        run: |
+          clang --target=wasm32 -D__wasm__ -O3 -nostdlib \
+            -Wl,--no-entry -Wl,--export=q4_matmul_batch \
+            -o workers/lfm-a/q4-batch.wasm workers/lfm-a/q4-batch.c
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const bytes = await readFile('workers/lfm-a/q4-batch.wasm');
+          const mod = new WebAssembly.Module(bytes);
+          const names = WebAssembly.Module.exports(mod).map(x => x.name);
+          if (!names.includes('q4_matmul_batch')) throw new Error('missing q4_matmul_batch export');
+          const { instance } = await WebAssembly.instantiate(mod);
+          if (typeof instance.exports.q4_matmul_batch !== 'function') throw new Error('kernel did not instantiate');
+          console.log('WASM kernel compiled and exported successfully; bytes=' + bytes.length);
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q4-batched-kernel-wasm
+          path: workers/lfm-a/q4-batch.wasm
