@@ -188,8 +188,11 @@ export class Shard extends DurableObject {
       try {
         await this.load();
         const logits = this.head(await this.promptBatch(ids, region, session));
+        let firstToken = 0;
+        for (let i = 1; i < logits.length; i++) if (logits[i] > logits[firstToken]) firstToken = i;
+        const decodeLogits = this.head(await this.step(firstToken, ids.length, true, region, session));
         this.busy = 0;
-        return Response.json({ logits: Array.from(logits) });
+        return Response.json({ logits: Array.from(logits), first_token: firstToken, decode_logits: Array.from(decodeLogits) });
       } catch (e) {
         this.busy = 0;
         return new Response("Logits diagnostic failed: " + e.message, { status: 500 });
