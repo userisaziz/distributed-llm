@@ -21,7 +21,7 @@ print(json.dumps({k: s[k] for k in ('compatibility_date','compatibility_flags','
 
 files=(-F "index.js=@$main;type=application/javascript+module;filename=index.js")
 shopt -s nullglob
-# Upload ES module dependencies as well as WASM kernels. The R2 migration imports half.mjs.
+# Upload ES module dependencies as well as WASM kernels; missing imports break Worker startup.
 for module in "$bundle"/*.mjs; do
   files+=(-F "$(basename "$module")=@$module;type=application/javascript+module;filename=$(basename "$module")")
 done
