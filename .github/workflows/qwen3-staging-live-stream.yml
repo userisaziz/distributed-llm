@@ -1,0 +1,68 @@
+name: Qwen3 staging live stream
+on:
+  push:
+    branches: ["perf/**"]
+  pull_request:
+    branches: [main]
+jobs:
+  live-stream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify real Qwen3 streaming generation on staging
+        env:
+          STAGING_URL: https://qwen3-4b-shards-staging.azizadnan370.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          import { performance } from 'node:perf_hooks';
+          const base = process.env.STAGING_URL;
+          const started = performance.now();
+          const response = await fetch(base + '/v1/chat', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              messages: [{ role: 'user', content: 'Say hello in a few words.' }],
+              max_new_tokens: 2,
+              temperature: 0,
+              stream: true
+            }),
+            signal: AbortSignal.timeout(900000)
+          });
+          if (!response.ok) {
+            const body = await response.text();
+            throw new Error('Qwen3 staging returned HTTP ' + response.status + ': ' + body.slice(0, 1200));
+          }
+          const requestId = response.headers.get('x-request-id') || 'unknown';
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '', output = '', firstTokenMs = null, terminal = false;
+          while (!terminal) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const events = buffer.split(/\r?\n\r?\n/);
+            buffer = events.pop();
+            for (const event of events) {
+              const line = event.split(/\r?\n/).find(x => x.startsWith('data:'));
+              if (!line) continue;
+              const data = line.slice(5).trim();
+              if (data === '[DONE]') { terminal = true; break; }
+              const chunk = JSON.parse(data);
+              if (chunk.error) throw new Error('Qwen3 stream error: ' + JSON.stringify(chunk.error));
+              const delta = chunk.choices?.[0]?.delta?.content;
+              if (delta) {
+                if (firstTokenMs === null) firstTokenMs = performance.now() - started;
+                output += delta;
+              }
+            }
+          }
+          const elapsed = performance.now() - started;
+          console.log(JSON.stringify({ requestId, output, firstTokenMs, elapsedMs: elapsed, terminal }));
+          if (!terminal) throw new Error('Qwen3 stream ended without [DONE]');
+          if (!output.trim()) throw new Error('Qwen3 stream completed without generated text');
+          console.log('QWEN3_STAGING_STREAM_PASS');
+          NODE
