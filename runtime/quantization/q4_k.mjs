@@ -49,12 +49,9 @@ export const q4_k = {
       const d0 = d * sc0, m0 = dmin * min0;
       const d1 = d * sc1, m1 = dmin * min1;
       for (let i = 0; i < 32; i++) {
-        const q0 = qs[group * 32 + i];
-        const q1 = qs[group * 32 + i + 128];
-        out[group * 64 + i] = d0 * (q0 & 0x0f) - m0;
-        out[group * 64 + i + 32] = d0 * (q0 >>> 4) - m0;
-        out[group * 64 + i + 64] = d1 * (q1 & 0x0f) - m1;
-        out[group * 64 + i + 96] = d1 * (q1 >>> 4) - m1;
+        const q = qs[group * 32 + i];
+        out[group * 64 + i] = d0 * (q & 0x0f) - m0;
+        out[group * 64 + i + 32] = d1 * (q >>> 4) - m1;
       }
     }
     return out;
