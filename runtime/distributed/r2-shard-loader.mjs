@@ -54,13 +54,15 @@ export async function loadAssignedLayer({bucket,manifest,shardId,layer,verify:ch
   if(!selected.length) throw new Error("manifest has no tensors for layer "+layer);
   const tensors=Object.create(null);
   if(selected.every(t=>typeof t.objectKey==="string")) {
-    let total=0;
-    for(const t of selected) {
+    // Tensor objects are independent R2 keys. Fetch them concurrently so the
+    // per-layer cold load pays one network round-trip rather than eleven.
+    const loaded=await Promise.all(selected.map(async t=>{
       const bytes=await fetchObject(bucket,t.objectKey,t.byteLength);
       if(check) await verify(bytes,t.sha256,t.objectKey);
-      tensors[t.name]={dtype:t.dtype,shape:t.shape,bytes};
-      total+=bytes.byteLength;
-    }
+      return [t.name,{dtype:t.dtype,shape:t.shape,bytes}];
+    }));
+    let total=0;
+    for(const [name,tensor] of loaded){tensors[name]=tensor;total+=tensor.bytes.byteLength;}
     return {modelId:m.modelId,shardId,firstLayer:layer,lastLayerExclusive:layer+1,tensors,weightBytes:total};
   }
   const object=await bucket.get(shard.objectKey);
