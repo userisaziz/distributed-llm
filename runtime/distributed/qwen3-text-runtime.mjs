@@ -22,7 +22,7 @@ export class Qwen3TextRuntime {
     const stop=new Set(stopTokenIds);
     if(this.tokenizer.eosTokenId!==undefined)stop.add(this.tokenizer.eosTokenId);
     const options={...this.defaults,temperature,topK,topP};
-    for(let i=0;i<maxNewTokens;i++){
+    const generated=[];let decoded="";\n    for(let i=0;i<maxNewTokens;i++){
       if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
       const id=sampleLogits(logits,options);
       if(stop.has(id))return;
