@@ -36,3 +36,31 @@ test("runtime rejects prompts that exceed context before execution", async () =>
     for await (const _ of runtime.generate({ prompt: "too long", maxNewTokens: 2, maxContextLength: 4 })) {}
   }, /exceeds the model context limit/);
 });
+
+
+test("runtime batches prompt prefill and projects logits from the final prompt position", async () => {
+  const batches = [];
+  let projectedHidden = null;
+  const runtime = new Qwen3TextRuntime({
+    tokenizer: { eosTokenId: 3, encode: () => [0, 1, 2], decode: () => "" },
+    embedToken: async id => new Float32Array([id]),
+    forwardLayers: async hidden => hidden,
+    finalNorm: hidden => { projectedHidden = hidden[0]; return hidden; },
+    projectLogits: async () => new Float32Array([0, 0, 0, 4]),
+    defaults: {
+      prefillBatchSize: 2,
+      prefillLayers: async (embeddings, { startPosition }) => {
+        batches.push({ startPosition, values: embeddings.map(x => x[0]) });
+        return embeddings.map(x => new Float32Array([x[0] + 10]));
+      }
+    }
+  });
+  const parts = [];
+  for await (const part of runtime.generate({ prompt: "three tokens", maxNewTokens: 1, maxContextLength: 8 })) parts.push(part);
+  assert.deepEqual(batches, [
+    { startPosition: 0, values: [0, 1] },
+    { startPosition: 2, values: [2] }
+  ]);
+  assert.equal(projectedHidden, 12);
+  assert.deepEqual(parts, []);
+});
