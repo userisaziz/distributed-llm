@@ -1,0 +1,41 @@
+{
+  "name": "lfmchat-staging",
+  "account_id": "42f6031dde7b1a28c26aa6815192b08d",
+  "url": "https://lfmchat-staging.azizadnan370.workers.dev",
+  "main": "../lfmchat/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [],
+  "usage_model": "standard",
+  "bindings": [
+    {
+      "type": "durable_object_namespace",
+      "name": "A",
+      "class_name": "Shard",
+      "script_name": "lfm-a-staging",
+      "namespace_id": "ca4a26e58ff64df4a9bf2bd83f38493e"
+    },
+    {
+      "type": "durable_object_namespace",
+      "name": "TOK",
+      "class_name": "Tokenizer",
+      "namespace_id": "8be7512832d84f7497611d46f4e43573"
+    },
+    {
+      "type": "r2_bucket",
+      "name": "WEIGHTS",
+      "bucket_name": "distributed-llm-weights"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false
+    }
+  }
+}
