@@ -10,7 +10,7 @@ function fixture(){
   const tensors={"model.embed_tokens.weight":rand(32),"model.norm.weight":new Float32Array([1,1,1,1]),"lm_head.weight":rand(32)};
   const p="model.layers.0.";
   tensors[p+"input_layernorm.weight"]=new Float32Array([1,1,1,1]);
-  tensors[p+"self_attn.q_proj.weight"]=rand(8);tensors[p+"self_attn.k_proj.weight"]=rand(4);tensors[p+"self_attn.v_proj.weight"]=rand(4);
+  tensors[p+"self_attn.q_proj.weight"]=rand(16);tensors[p+"self_attn.k_proj.weight"]=rand(8);tensors[p+"self_attn.v_proj.weight"]=rand(8);
   tensors[p+"self_attn.q_norm.weight"]=new Float32Array([1,1]);tensors[p+"self_attn.k_norm.weight"]=new Float32Array([1,1]);
   tensors[p+"self_attn.o_proj.weight"]=rand(16);tensors[p+"post_attention_layernorm.weight"]=new Float32Array([1,1,1,1]);
   tensors[p+"mlp.gate_proj.weight"]=rand(24);tensors[p+"mlp.up_proj.weight"]=rand(24);tensors[p+"mlp.down_proj.weight"]=rand(24);
