@@ -1,0 +1,29 @@
+{
+  "name": "lfmchat",
+  "account_id": "42f6031dde7b1a28c26aa6815192b08d",
+  "url": "https://lfmchat.azizadnan370.workers.dev",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [],
+  "usage_model": "standard",
+  "bindings": [
+    {
+      "type": "durable_object_namespace",
+      "name": "A",
+      "class_name": "Shard",
+      "script_name": "lfm-a",
+      "namespace_id": "d1c06542858a413988d3948e1099b399"
+    },
+    {
+      "type": "durable_object_namespace",
+      "name": "TOK",
+      "class_name": "Tokenizer",
+      "namespace_id": "81f97bf142e6405fb93dd35be49b9c65"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "persist": true, "invocation_logs": true },
+    "traces": { "enabled": false }
+  }
+}

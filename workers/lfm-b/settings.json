@@ -1,0 +1,25 @@
+{
+  "name": "lfm-b",
+  "account_id": "42f6031dde7b1a28c26aa6815192b08d",
+  "url": "https://lfm-b.azizadnan370.workers.dev",
+  "main": "../lfm-a/index.js",
+  "note": "Deploys the byte-identical bundle shipped in workers/lfm-a (index.js sha256 0284c2a67b697704ae5aaf5b22854f03cb1b5a5f2512e1139f76919e9934b47a, verified 2027-01-01). ROLE=B is the only difference.",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [],
+  "usage_model": "standard",
+  "bindings": [
+    { "type": "plain_text", "name": "ROLE", "text": "B" },
+    {
+      "type": "durable_object_namespace",
+      "name": "SELF",
+      "class_name": "Shard",
+      "namespace_id": "3ee083b2ea4a44668842bc724b7d6ff9"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "persist": true, "invocation_logs": true },
+    "traces": { "enabled": false }
+  }
+}
