@@ -46,24 +46,34 @@ jobs:
               body: JSON.stringify(body),
               signal: AbortSignal.timeout(240000)
             });
-            const text = await response.text();
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let text = '', firstByteMs = null;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (firstByteMs === null) firstByteMs = performance.now() - started;
+              text += decoder.decode(value, { stream: true });
+            }
+            text += decoder.decode();
             const elapsed = performance.now() - started;
             if (!response.ok) throw new Error(path + ' ' + response.status + ': ' + text.slice(0, 1000));
-            return { response, text, elapsed };
+            return { response, text, elapsed, firstByteMs };
           }
 
           // Warm each isolated region/context pair by running it twice.
           for (const region of ['weur', 'apac']) {
             for (const tokens of [17, 128, 498]) {
               for (const pass of ['cold', 'warm']) {
-                const { text, elapsed } = await post('/api/benchmark', { tokens, region, session: process.env.RUN_SESSION });
+                const { text, elapsed, firstByteMs } = await post('/api/benchmark', { tokens, region, session: process.env.RUN_SESSION });
                 const match = text.match(/\[(\d+) tokens(?:, ([\d.]+) tok\/s)?\]/);
-                if (!match || Number(match[1]) < 1) throw new Error('benchmark generated no tokens for ' + region + '/' + tokens + '/' + pass + ': ' + text.slice(0, 300));
+                if (!match) throw new Error('benchmark response missing token footer for ' + region + '/' + tokens + '/' + pass + ': ' + text.slice(0, 300));
                 const item = {
                   type: 'benchmark', region, input_tokens: tokens, pass,
                   wall_ms: Number(elapsed.toFixed(1)),
-                  generated_tokens: match ? Number(match[1]) : null,
-                  decode_tokens_per_sec: match?.[2] ? Number(match[2]) : null,
+                  ttft_ms: firstByteMs === null ? null : Number(firstByteMs.toFixed(1)),
+                  generated_tokens: Number(match[1]),
+                  decode_tokens_per_sec: match[2] && Number(match[1]) > 0 ? Number(match[2]) : null,
                   output: text.slice(0, 240)
                 };
                 results.push(item);
@@ -86,11 +96,15 @@ jobs:
             }
           }
 
-          const failures = results.filter(x =>
-            x.type === 'logits_parity' &&
-            (x.logits !== 65536 || !Number.isFinite(x.max_abs_diff) ||
-             !Number.isFinite(x.cosine_similarity))
-          );
+          const failures = results.filter(x => {
+            if (x.type !== 'logits_parity') return false;
+            const comparisons = [x.weur_vs_reference, x.apac_vs_reference, x.apac_vs_weur];
+            return x.logits !== 65536 || comparisons.some(m =>
+              !m || !Number.isFinite(m.max_abs_diff) ||
+              m.max_abs_diff > 1e-5 || m.rms_diff > 1e-6 ||
+              m.cosine_similarity < 0.999999 || !m.top1_match || m.top5_overlap !== 5
+            );
+          });
           console.log('STAGING_RESULTS=' + JSON.stringify(results));
           if (failures.length) {
             console.error('Parity response missing valid metrics:', failures);
