@@ -37,7 +37,7 @@ export class Qwen3CheckpointImporterDO{
     return new Response("Not found",{status:404});
   }
   async importLayer(layer){
-    const {parsed}=await readHeader(this.env),cfg=modelConfig(parsed.metadata);
+    const parsed=await this.indexGGUF(),cfg=modelConfig(parsed.metadata);
     if(layer<0||layer>=cfg.layers)return Response.json({error:"layer out of range"},{status:400});
     const selected=parsed.tensors.filter(t=>t.name.startsWith("blk."+layer+"."));
     if(!selected.length)throw new Error("GGUF contains no tensors for layer "+layer);
