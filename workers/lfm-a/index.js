@@ -96,7 +96,7 @@ export class Shard extends DurableObject {
   }
   async init() {
     const A = this.env.ROLE === "A";
-    let head = await (await range(0, 16777215)).arrayBuffer();
+    let head = await (await range(0, 3145727)).arrayBuffer();
     const { tensors, tokens, dataStart } = parse(head, A);
     head = null;
     const lo = A ? 0 : 4, hi = A ? 4 : 14;
