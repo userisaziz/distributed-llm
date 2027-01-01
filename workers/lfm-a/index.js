@@ -19,7 +19,6 @@ function rope(x, pos) {
 const MAXPOS = 768;
 export class Shard extends DurableObject {
   load() {
-    this.instanceId ||= crypto.randomUUID();
     this.p ||= this.init().catch((e) => { this.p = null; throw e; });
     return this.p;
   }
@@ -81,6 +80,7 @@ export class Shard extends DurableObject {
   mv(m, x) {
     const { X, Q, S, Y, T } = this.a, buf = this.e.memory.buffer;
     new Float32Array(buf, X, m.cols).set(x);
+    // Clear reusable WASM scratch regions so cold and warm matvecs are deterministic.
     new Uint8Array(buf, Q, 2560).fill(0);
     new Uint8Array(buf, S, 640).fill(0);
     new Uint8Array(buf, T, 8192).fill(0);
@@ -137,7 +137,6 @@ export class Shard extends DurableObject {
   }
   async run(h, pos) {
     await this.load();
-    if (this.env.ROLE === "B") console.log("B decode state", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     if (pos === 0) this.reset();
     return this.layers(h, pos);
   }
@@ -154,21 +153,19 @@ export class Shard extends DurableObject {
     if (first === 0) this.reset();
     let h = null;
     for (let i = 0; i < n; i++) h = this.layers(new Float32Array(buf, i * 4096, 1024), first + i);
-    if (this.env.ROLE === "B") console.log("B prefill state", { instanceId: this.instanceId, first, n, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     return h.slice();
   }
   async promptBatch(ids, region = "weur", session = null) {
     const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
     const b = this.env.B.get(this.env.B.idFromName(bName), { locationHint: region });
     this.reset();
+    // Keep the complete prefill in one B RPC so its KV/conv state is not split across invocations.
     const buf = new ArrayBuffer(ids.length * 4096), view = new Float32Array(buf);
     for (let i = 0; i < ids.length; i++) view.set(this.layers(this.embed(ids[i]), i), i * 1024);
     const last = await b.prefillBuf(buf, ids.length, 0);
-    if (this.env.ROLE === "A") console.log("A prefill state", { instanceId: this.instanceId, promptTokens: ids.length, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     return last;
   }
   async step(id, pos, wantLogits, region = "weur", session = null) {
-    if (this.env.ROLE === "A") console.log("A decode state", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     if (pos === 0) this.reset();
     let h = this.layers(this.embed(id), pos);
     const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
@@ -223,7 +220,6 @@ export class Shard extends DurableObject {
           }
           const piece = this.tokens[best];
           const stop = piece === "<|im_end|>" || piece === "<|endoftext|>";
-          console.log("generated token", { instanceId: this.instanceId, pos, best, piece, stop, region, session });
           if (!stop) {
             seen.add(best); made++;
             c.enqueue(enc.encode(dec.decode(new Uint8Array(Array.from(piece, (ch) => bytes.get(ch) ?? 63)), { stream: true })));
@@ -231,8 +227,7 @@ export class Shard extends DurableObject {
           if (stop || made >= max || pos >= MAXPOS) {
             const secs = (Date.now() - started) / 1000;
             c.enqueue(enc.encode("\n[" + made + " tokens" + (secs > 0 ? ", " + (made / secs).toFixed(1) + " tok/s" : "") + "]"));
-            console.log("generation complete", { made, pos, max, region, session, stop });
-            this.busy = 0; c.close(); return;
+              this.busy = 0; c.close(); return;
           }
           this.busy = Date.now();
           logits = await this.step(best, pos++, true, region, session);
