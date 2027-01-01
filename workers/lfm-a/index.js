@@ -179,6 +179,7 @@ export class Shard extends DurableObject {
     const region = requestedRegion === "apac" ? "apac" : "weur";
     const session = requestedRegion ? ids.length : null;
     if (new URL(request.url).pathname === "/debug/logits") {
+      if (this.env.DEBUG_LOGITS !== "enabled") return new Response("Not found", { status: 404 });
       if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy", { status: 503 });
       this.busy = Date.now();
       try {
