@@ -6,3 +6,5 @@ export function f16(h) {
   if (exponent === 0x1f) return mantissa === 0 ? sign * Infinity : NaN;
   return sign * 2 ** (exponent - 15) * (1 + mantissa / 1024);
 }
+
+// Keep this module isolated so the decoder can be tested independently in Node.js.
