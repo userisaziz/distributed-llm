@@ -1,5 +1,5 @@
 import { assertShardManifest } from "./shard-manifest.mjs";
-import { loadAssignedShard, readJsonObject } from "./r2-shard-loader.mjs";
+import { loadAssignedLayer, readJsonObject } from "./r2-shard-loader.mjs";
 import { Qwen3ShardExecutor } from "./qwen3-executor.mjs";
 import { projectVocabularyChunk } from "./qwen3-output.mjs";
 
@@ -49,9 +49,23 @@ export class Qwen3LayerShardDO {
     const key=this.env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json";
     this.manifest=assertShardManifest(await readJsonObject(this.env.WEIGHTS,key));
     if(!Number.isSafeInteger(shardId)||shardId<0)throw new Error("request must identify a valid shard id");
-    this.loaded=await loadAssignedShard({bucket:this.env.WEIGHTS,manifest:this.manifest,shardId});
+    const descriptor=this.manifest.shards.find(x=>x.id===shardId);
+    if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
+    // Keep only the descriptor resident; weights are fetched one layer at a time.
+    this.loaded={modelId:this.manifest.modelId,shardId,firstLayer:descriptor.firstLayer,lastLayerExclusive:descriptor.lastLayerExclusive,tensors:Object.create(null),weightBytes:0};
     this.executor=new Qwen3ShardExecutor(this.manifest);
     return this.loaded;
+  }
+  async forwardLayers(shardId,hidden,position,kv){
+    const descriptor=this.manifest.shards.find(x=>x.id===shardId);
+    if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
+    let current=hidden;
+    for(let layer=descriptor.firstLayer;layer<descriptor.lastLayerExclusive;layer++){
+      const loaded=await loadAssignedLayer({bucket:this.env.WEIGHTS,manifest:this.manifest,shardId,layer});
+      current=this.executor.forward({shard:loaded,hidden:current,position,kv});
+      // Do not retain layer weight buffers after computation; KV remains in session state.
+    }
+    return current;
   }
   async fetch(request){
     const url=new URL(request.url);
@@ -129,7 +143,7 @@ export class Qwen3LayerShardDO {
       for(let token=0;token<count;token++){
         const hidden=new Float32Array(width),base=token*vectorBytes;
         for(let i=0;i<width;i++){hidden[i]=inputView.getFloat32(base+i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"prefill batch contains a non-finite value"},{status:400});}
-        const result=this.executor.forward({shard,hidden,position:body.position+token,kv:state.kv});
+        const result=await this.forwardLayers(shard.shardId,hidden,body.position+token,state.kv);
         for(let i=0;i<width;i++)outputView.setFloat32(base+i*4,result[i],true);
         state.lastPosition=body.position+token;state.lastActivity=Date.now();
       }
@@ -176,7 +190,7 @@ export class Qwen3LayerShardDO {
       state={lastPosition:-1,createdAt:Date.now(),lastActivity:Date.now(),kv:Object.create(null)};
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
-    const hidden=this.executor.forward({shard,hidden:hiddenInput,position:body.position,kv:state.kv});
+    const hidden=await this.forwardLayers(shard.shardId,hiddenInput,body.position,state.kv);
     state.lastPosition=body.position;state.lastActivity=Date.now();
     let responseBody;
     if(binary){
