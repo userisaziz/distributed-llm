@@ -140,10 +140,10 @@ export class Shard extends DurableObject {
     if (pos === 0) this.reset();
     if (this.env.DEBUG_STATE_LOGS === "enabled") {
       this.instanceId ||= crypto.randomUUID();
-      console.log("B_RUN_STATE", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+      console.log("B_RUN_STATE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     }
     const out = this.layers(h, pos);
-    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_RUN_DONE", { instanceId: this.instanceId, pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_RUN_DONE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", pos, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
     return out;
   }
   embed(id) {
@@ -159,11 +159,13 @@ export class Shard extends DurableObject {
     if (first === 0) this.reset();
     if (this.env.DEBUG_STATE_LOGS === "enabled") {
       this.instanceId ||= crypto.randomUUID();
-      console.log("B_PREFILL_START", { instanceId: this.instanceId, first, n });
+      console.log("B_PREFILL_START", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", first, n });
     }
     let h = null;
     for (let i = 0; i < n; i++) h = this.layers(new Float32Array(buf, i * 4096, 1024), first + i);
-    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_PREFILL_DONE", { instanceId: this.instanceId, first, n, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    if (this.env.DEBUG_STATE_LOGS === "enabled") console.log("B_PREFILL_DONE", { instanceId: this.instanceId, doId: this.ctx?.id?.toString?.() || "unknown", first, n, kvLayers: Object.keys(this.kv || {}).length, convLayers: Object.keys(this.conv || {}).length });
+    const keepAliveMs = Number(this.env.KEEPALIVE_MS || 0);
+    if (keepAliveMs > 0 && this.ctx?.waitUntil) this.ctx.waitUntil(new Promise(resolve => setTimeout(resolve, keepAliveMs)));
     return h.slice();
   }
   async promptBatch(ids, region = "weur", session = null) {
