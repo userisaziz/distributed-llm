@@ -31,10 +31,6 @@ export class Qwen3LayerShardDO {
       const body=await request.json();
       if(typeof body.sessionId!=="string")return Response.json({error:"invalid sessionId"},{status:400});
       this.sessions.delete(body.sessionId);
-      if(this.loaded&&this.loaded.shardId+1<this.manifest.shards.length&&this.env.SHARDS){
-        const next=this.env.SHARDS.get(this.env.SHARDS.idFromName(this.manifest.modelId+":shard:"+String(this.loaded.shardId+1)));
-        await next.fetch("https://qwen3-shard/v1/session/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sessionId:body.sessionId})});
-      }
       return Response.json({ok:true});
     }
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
@@ -58,12 +54,9 @@ export class Qwen3LayerShardDO {
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
     const hidden=this.executor.forward({shard,hidden:Float32Array.from(body.hidden),position:body.position,kv:state.kv});
     state.lastPosition=body.position;state.lastActivity=Date.now();this.sessions.set(body.sessionId,state);
-    if(shard.shardId+1<this.manifest.shards.length){
-      if(!this.env.SHARDS)return Response.json({error:"SHARDS Durable Object namespace binding is required for distributed execution"},{status:503});
-      const next=this.env.SHARDS.get(this.env.SHARDS.idFromName(this.manifest.modelId+":shard:"+String(shard.shardId+1)));
-      const response=await next.fetch("https://qwen3-shard/v1/layers/forward",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({shardId:shard.shardId+1,sessionId:body.sessionId,position:body.position,hidden:Array.from(hidden)})});
-      return new Response(response.body,{status:response.status,headers:response.headers});
-    }
+    // Each shard returns to the coordinator. The coordinator calls the next shard
+    // directly, keeping Durable Object fetch depth constant instead of nesting
+    // one DO fetch inside another (Cloudflare caps subrequest depth).
     return Response.json({shardId:shard.shardId,position:body.position,hidden:Array.from(hidden)});
   }
 }
