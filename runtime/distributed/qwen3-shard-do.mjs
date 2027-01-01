@@ -37,13 +37,17 @@ export class Qwen3LayerShardDO {
     this.pruneSessions();
     const binary=request.headers.get("content-type")?.includes("application/octet-stream")===true;
     if(binary&&url.searchParams.get("batch")==="1"){
+      const shardId=Number(url.searchParams.get("shardId"));
+      if(!Number.isSafeInteger(shardId)||shardId<0)return Response.json({error:"invalid shardId"},{status:400});
+      const shard=await this.load(shardId);
       const bytes=new Uint8Array(await request.arrayBuffer());
-      const width=this.manifest?.hiddenSize||2560,vectorBytes=width*4;
+      const width=this.manifest.hiddenSize,vectorBytes=width*4;
       if(!bytes.length||bytes.byteLength>vectorBytes*64||bytes.byteLength%vectorBytes!==0)return Response.json({error:"invalid prefill batch payload"},{status:400});
       const body={sessionId:url.searchParams.get("sessionId"),position:Number(url.searchParams.get("position")),shardId:Number(url.searchParams.get("shardId"))};
       if(typeof body.sessionId!=="string"||!/^[a-zA-Z0-9_-]{16,128}$/.test(body.sessionId))return Response.json({error:"invalid sessionId"},{status:400});
       if(!Number.isSafeInteger(body.position)||body.position<0||!Number.isSafeInteger(body.shardId)||body.shardId<0)return Response.json({error:"invalid batch position or shardId"},{status:400});
-      const shard=await this.load(body.shardId),maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength),count=bytes.byteLength/vectorBytes;
+      if(body.shardId!==shard.shardId)return Response.json({error:"shardId mismatch"},{status:400});
+      const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength),count=bytes.byteLength/vectorBytes;
       if(body.position+count>maxContext)return Response.json({error:"prefill batch exceeds runtime context limit"},{status:413});
       let state=this.sessions.get(body.sessionId);
       if(!state){
