@@ -117,12 +117,17 @@ jobs:
 
           const failures = results.filter(x => {
             if (x.type !== 'logits_parity') return false;
-            const comparisons = [x.weur_vs_reference, x.apac_vs_reference, x.apac_vs_weur];
-            return x.logits !== 65536 || comparisons.some(m =>
-              !m || !Number.isFinite(m.max_abs_diff) ||
-              m.max_abs_diff > 1e-5 || m.rms_diff > 1e-6 ||
-              m.cosine_similarity < 0.999999 || !m.top1_match || m.top5_overlap !== 5
-            );
+            const comparisons = [
+              x.prefill_weur_vs_reference, x.prefill_apac_vs_reference, x.prefill_apac_vs_weur,
+              x.decode_weur_vs_reference, x.decode_apac_vs_reference, x.decode_apac_vs_weur
+            ];
+            const firstTokens = Object.values(x.first_tokens || {});
+            return x.logits !== 65536 || firstTokens.length !== 3 || new Set(firstTokens).size !== 1 ||
+              comparisons.some(m =>
+                !m || !Number.isFinite(m.max_abs_diff) ||
+                m.max_abs_diff > 1e-5 || m.rms_diff > 1e-6 ||
+                m.cosine_similarity < 0.999999 || !m.top1_match || m.top5_overlap !== 5
+              );
           });
           console.log('STAGING_RESULTS=' + JSON.stringify(results));
           if (failures.length || decodeFailures.length) {
