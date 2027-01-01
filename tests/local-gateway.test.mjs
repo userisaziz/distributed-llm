@@ -8,11 +8,10 @@ async function listen(server) {
   if (!server.listening) await once(server, "listening");
   return server.address().port;
 }
-async function close(server) {
+function close(server) {
   if (!server.listening) return;
-  const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  server.close();
   server.closeAllConnections?.();
-  await closed;
 }
 
 test("local gateway serves UI and relays models and streamed chat without exposing a public bind", async () => {
@@ -44,8 +43,8 @@ test("local gateway serves UI and relays models and streamed chat without exposi
     assert.equal(chat.headers.get("content-type"), "text/event-stream");
     assert.match(await chat.text(), /hello/);
   } finally {
-    await close(gateway);
-    await close(upstream);
+    close(gateway);
+    close(upstream);
   }
 });
 
