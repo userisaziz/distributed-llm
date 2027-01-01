@@ -91,6 +91,7 @@ export class Qwen3CheckpointImporterDO{
     const head=output||embedding;
     if(head.shape[0]!==hidden||head.shape[1]!==vocab)throw new Error("output head shape does not match model dimensions");
     for(const t of [embedding,norm,head])if(!ALLOWED.has(t.typeName))throw new Error("unsupported global tensor type "+t.typeName+" for "+t.name);
+    if(!["F32","F16","BF16"].includes(norm.typeName))throw new Error("output_norm.weight must use F32, F16 or BF16");
     const metadata=parsed.metadata;
     const tokenizer={tokens:metadata["tokenizer.ggml.tokens"],merges:metadata["tokenizer.ggml.merges"]||[],tokenTypes:metadata["tokenizer.ggml.token_type"]||[],model:metadata["tokenizer.ggml.model"],pre:metadata["tokenizer.ggml.pre"],bosTokenId:metadata["tokenizer.ggml.bos_token_id"],eosTokenId:metadata["tokenizer.ggml.eos_token_id"],unknownTokenId:metadata["tokenizer.ggml.unknown_token_id"]};
     if(!Array.isArray(tokenizer.tokens)||!Array.isArray(tokenizer.merges))throw new Error("GGUF tokenizer metadata is incomplete");
@@ -100,6 +101,7 @@ export class Qwen3CheckpointImporterDO{
     await this.putRange(norm,0,norm.byteLength,normKey);
     const tasks=[],makeChunks=(tensor,label,rowsPerChunk)=>{
       const rowBytes=tensorRowBytes(tensor),rows=tensor.shape[1],chunks=[];
+      rowsPerChunk=Math.min(rowsPerChunk,Math.max(1,Math.floor((48*1024*1024)/rowBytes)));
       for(let first=0;first<rows;first+=rowsPerChunk){
         const rowCount=Math.min(rowsPerChunk,rows-first),offset=first*rowBytes,byteLength=rowCount*rowBytes;
         const objectKey=PREFIX+"/globals/"+label+"/"+String(first).padStart(7,"0")+".bin";
