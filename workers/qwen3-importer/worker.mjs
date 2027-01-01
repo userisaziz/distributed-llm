@@ -142,6 +142,7 @@ export default {
     if(request.method==="GET"&&env.QWEN3_BACKEND_URL){
       const resume=url.pathname.match(/^\/v1\/jobs\/([a-f0-9-]+)\/events$/i);
       if(resume){
+        if(!env.QWEN3_BACKEND_TOKEN)return json({error:"native backend token is not configured"},503);
         if(env.REQUIRE_CHAT_AUTH==="true"||env.CHAT_TOKEN){if(!env.CHAT_TOKEN||request.headers.get("authorization")!=="Bearer "+env.CHAT_TOKEN)return new Response("Unauthorized",{status:401});}
         const after=Math.max(0,Number(url.searchParams.get("after")||0));
         if(!Number.isSafeInteger(after))return json({error:"invalid event cursor"},400);
