@@ -18,16 +18,16 @@ out.textContent+="\\n("+Math.round(performance.now()-s)+" ms)"}catch(x){out.text
 const BENCH_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LFM Staging Benchmark</title><style>
 body{font:16px system-ui;max-width:760px;margin:32px auto;padding:0 16px}button,select{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#2563eb;color:white;font:inherit}button:disabled{opacity:.5}pre{white-space:pre-wrap;background:#8882;padding:14px;border-radius:10px;min-height:180px}
 </style></head><body><h2>LFM staging benchmark</h2><p>Runs exact input-context lengths (including the chat template) with an 8-token output cap. Run once cold, then again warm.</p><label>Placement <select id="region"><option value="weur">Western Europe (existing baseline)</option><option value="apac">APAC (new staging objects)</option></select></label><div><button data-n="17">17 tokens</button><button data-n="128">128 tokens</button><button data-n="498">498 tokens</button><button id="all">Run all</button></div><pre id="out">Ready.</pre><h3>Full-logits parity vs original runtime</h3><p>Compares the 65,536 logits from the R2 runtime against the original GGUF-loading runtime.</p><div><button data-parity="17">Compare 17</button><button data-parity="128">Compare 128</button><button data-parity="498">Compare 498</button></div><pre id="parity">Ready.</pre><script>
-const out=document.querySelector("#out"),parityOut=document.querySelector("#parity"),buttons=[...document.querySelectorAll("button")];
+const out=document.querySelector("#out"),parityOut=document.querySelector("#parity"),buttons=[...document.querySelectorAll("button")],session=crypto.randomUUID().replace(/-/g,"");
 async function run(n){buttons.forEach(b=>b.disabled=true);const region=document.querySelector("#region").value;out.textContent+="\\n\\n"+region+" / "+n+" input tokens: ";
-try{const start=performance.now(),r=await fetch("/api/benchmark",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n,region:document.querySelector("#region").value})});if(!r.ok)throw new Error("HTTP "+r.status);const reader=r.body.getReader(),dec=new TextDecoder();let first=null,body="";
+try{const start=performance.now(),r=await fetch("/api/benchmark",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n,region:document.querySelector("#region").value,session})});if(!r.ok)throw new Error("HTTP "+r.status);const reader=r.body.getReader(),dec=new TextDecoder();let first=null,body="";
 for(;;){const x=await reader.read();if(x.done)break;if(first===null)first=performance.now();body+=dec.decode(x.value,{stream:true});}
 const end=performance.now(),m=body.match(/\\[(\\d+) tokens(?:, ([\\d.]+) tok\\/s)?\\]/);out.textContent+=JSON.stringify({ttft_ms:first===null?null:+(first-start).toFixed(1),total_ms:+(end-start).toFixed(1),generated_tokens:m?+m[1]:null,decode_tokens_per_sec:m&&m[2]?+m[2]:null,output:body.slice(0,180)},null,2);
 }catch(e){out.textContent+="ERROR "+e.message;}buttons.forEach(b=>b.disabled=false);}
 buttons.filter(b=>b.dataset.n).forEach(b=>b.onclick=()=>run(+b.dataset.n));
 document.querySelector("#all").onclick=async()=>{for(const n of [17,128,498])await run(n)};
 async function compare(n){buttons.forEach(b=>b.disabled=true);parityOut.textContent="Comparing "+n+"-token logits against the original runtime...";
-try{const r=await fetch("/api/logits",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n})});const data=await r.json();if(!r.ok)throw new Error(data.error||("HTTP "+r.status));parityOut.textContent=JSON.stringify(data,null,2);}
+try{const r=await fetch("/api/logits",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({tokens:n,session})});const data=await r.json();if(!r.ok)throw new Error(data.error||("HTTP "+r.status));parityOut.textContent=JSON.stringify(data,null,2);}
 catch(e){parityOut.textContent="ERROR "+e.message;}buttons.forEach(b=>b.disabled=false);}
 document.querySelectorAll("[data-parity]").forEach(b=>b.onclick=()=>compare(+b.dataset.parity));
 </script></body></html>`;
@@ -41,10 +41,10 @@ export default {
       try { body = await request.json(); } catch { return Response.json({ error: "invalid JSON" }, { status: 400 }); }
       const tokens = Number(body.tokens);
       if (![17, 128, 498].includes(tokens)) return Response.json({ error: "tokens must be 17, 128, or 498" }, { status: 400 });
-      const ids = await env.TOK.get(env.TOK.idFromName("t-parity-" + tokens), { locationHint: "weur" }).benchmarkPrompt(tokens);
-      const session = "parity-" + tokens;
-      const prepared = env.A.get(env.A.idFromName("lfm-a-parity-" + tokens), { locationHint: "weur" });
-      const reference = env.REF_A.get(env.REF_A.idFromName("lfm-a-parity-" + tokens), { locationHint: "weur" });
+      const session = typeof body.session === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(body.session) ? body.session : "parity-" + tokens;
+      const ids = await env.TOK.get(env.TOK.idFromName("t-parity-" + tokens + "-" + session), { locationHint: "weur" }).benchmarkPrompt(tokens);
+      const prepared = env.A.get(env.A.idFromName("lfm-a-parity-" + tokens + "-" + session), { locationHint: "weur" });
+      const reference = env.REF_A.get(env.REF_A.idFromName("lfm-a-parity-" + tokens + "-" + session), { locationHint: "weur" });
       const payload = JSON.stringify({ ids, region: "weur", session });
       const [p, r] = await Promise.all([
         prepared.fetch("https://prepared/debug/logits", { method: "POST", body: payload }),
@@ -83,11 +83,12 @@ export default {
       const tokens = Number(body.tokens);
       if (![17, 128, 498].includes(tokens)) return new Response("tokens must be 17, 128, or 498", { status: 400 });
       const region = body.region === "apac" ? "apac" : "weur";
-      const tokId = "t-" + region + "-" + tokens;
-      const aId = "lfm-a-" + region + "-" + tokens;
+      const session = typeof body.session === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(body.session) ? body.session : "browser-" + crypto.randomUUID().replace(/-/g, "");
+      const tokId = "t-" + region + "-" + tokens + "-" + session;
+      const aId = "lfm-a-" + region + "-" + tokens + "-" + session;
       const ids = await env.TOK.get(env.TOK.idFromName(tokId), { locationHint: region }).benchmarkPrompt(tokens);
       const a = env.A.get(env.A.idFromName(aId), { locationHint: region });
-      return a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region }) });
+      return a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session }) });
     }
     if (pathname === "/benchmark") return new Response(BENCH_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     if (pathname === "/api/chat" && request.method === "POST") {
