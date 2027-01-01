@@ -18,7 +18,7 @@ const PRETOKEN=/(?:'(?:s|t|re|ve|m|ll|d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[
 const utf8=new TextEncoder();
 const utf8Decoder=new TextDecoder("utf-8",{fatal:false});
 function toByteAlphabet(text){let out="";for(const b of utf8.encode(text))out+=encoder.get(b);return out;}
-function pairKey(a,b){return a+"\\u0000"+b;}
+function pairKey(a,b){return a+"\u0000"+b;}
 function mergeBpe(symbols,ranks){
   while(symbols.length>1){
     let best=Infinity,index=-1;
@@ -30,6 +30,7 @@ function mergeBpe(symbols,ranks){
 }
 const REGEX_META=new Set([".","*","+","?","^","$","{","}","(",")","|","[","]","\\","/"]);
 function escapeRegex(s){let out="";for(const ch of s)out+=(REGEX_META.has(ch)?"\\":"")+ch;return out;}
+const KNOWN_SPECIAL=["<|endoftext|>","<|im_start|>","<|im_end|>","<|object_ref_start|>","<|object_ref_end|>","<|box_start|>","<|box_end|>","<|quad_start|>","<|quad_end|>","<|vision_start|>","<|vision_end|>","<|vision_pad|>","<|image_pad|>","<|video_pad|>"];
 export class Qwen3Tokenizer {
   constructor({tokens,merges=[],specialTokens={},addedTokens={},unknownTokenId=null}){
     if(!Array.isArray(tokens)||tokens.length===0)throw new TypeError("GGUF tokenizer tokens are required");
@@ -40,19 +41,22 @@ export class Qwen3Tokenizer {
       if(Array.isArray(item)){[a,b]=item;}else{const at=item.indexOf(" ");if(at<0)continue;a=item.slice(0,at);b=item.slice(at+1);}
       if(typeof a==="string"&&typeof b==="string")this.ranks.set(pairKey(a,b),i);
     }
-    this.specialTokens={...specialTokens};
-    this.specialToId=new Map(Object.entries(specialTokens));
-    this.specialPattern=this.specialToId.size?new RegExp([...this.specialToId.keys()].sort((a,b)=>b.length-a.length).map(escapeRegex).join("|"),"g"):null;
+    this.specialTokens={...specialTokens};this.addedTokens={...addedTokens};
+    this.specialToId=new Map(Object.entries(specialTokens));this.addedToId=new Map(Object.entries(addedTokens));
+    this.matchToId=new Map([...this.addedToId,...this.specialToId]);
+    this.specialPattern=this.matchToId.size?new RegExp([...this.matchToId.keys()].sort((a,b)=>b.length-a.length).map(escapeRegex).join("|"),"g"):null;
     this.unknownTokenId=unknownTokenId;
-    this.eosTokenId=this.specialTokens["<|endoftext|>"]??this.specialTokens["<|im_end|>"]??this.tokenToId.get("<|endoftext|>");
+    this.eosTokenId=this.specialTokens["<|im_end|>"]??this.specialTokens["<|endoftext|>"]??this.tokenToId.get("<|im_end|>");
   }
   static fromGGUFMetadata(metadata){
     const tokens=metadata["tokenizer.ggml.tokens"],merges=metadata["tokenizer.ggml.merges"]||[];
     if(!Array.isArray(tokens)||!Array.isArray(merges))throw new Error("GGUF is missing Qwen tokenizer tokens or BPE merges");
-    const types=metadata["tokenizer.ggml.token_type"]||[];
-    const specialTokens={};
-    for(let i=0;i<tokens.length;i++)if(types.length?types[i]===3:["<|endoftext|>","<|im_start|>","<|im_end|>","<|object_ref_start|>","<|object_ref_end|>","<|box_start|>","<|box_end|>","<|quad_start|>","<|quad_end|>","<|vision_start|>","<|vision_end|>","<|vision_pad|>","<|image_pad|>","<|video_pad|>"].includes(tokens[i]))specialTokens[tokens[i]]=i;
-    return new Qwen3Tokenizer({tokens,merges,specialTokens,unknownTokenId:metadata["tokenizer.ggml.unknown_token_id"]??null});
+    const types=metadata["tokenizer.ggml.token_type"]||[],specialTokens={},addedTokens={};
+    for(let i=0;i<tokens.length;i++){
+      if(types.length){if(types[i]===3)specialTokens[tokens[i]]=i;else if(types[i]===4)addedTokens[tokens[i]]=i;}
+      else if(KNOWN_SPECIAL.includes(tokens[i]))specialTokens[tokens[i]]=i;
+    }
+    return new Qwen3Tokenizer({tokens,merges,specialTokens,addedTokens,unknownTokenId:metadata["tokenizer.ggml.unknown_token_id"]??null});
   }
   encode(text,{addSpecialTokens=false}={}){
     if(typeof text!=="string")throw new TypeError("tokenizer input must be a string");
@@ -89,6 +93,7 @@ export class Qwen3Tokenizer {
       if(this.specialToId.has(token)){
         text+=flush();
         if(!skipSpecialTokens)text+=token;
+      }else if(this.addedToId.has(token)){text+=flush()+token;
       }else{
         for(const ch of token){const b=decoder.get(ch.codePointAt(0));if(b===undefined)throw new Error("cannot decode non-byte token "+JSON.stringify(token));bytes.push(b);}
       }
