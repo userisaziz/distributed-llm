@@ -94,7 +94,30 @@ export default {
         const response = await a.fetch("https://a/generate", { method: "POST", body: JSON.stringify({ ids, max: 8, region, session }) });
         console.log("benchmark response", { tokens, region, status: response.status, hasBody: !!response.body });
         if (!response.body) return new Response("generation response body missing", { status: 502 });
-        return response;
+        const reader = response.body.getReader();
+        let firstChunk = true;
+        const relayed = new ReadableStream({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                console.log("benchmark stream complete", { tokens, region, session });
+                controller.close();
+                return;
+              }
+              if (firstChunk) {
+                console.log("benchmark first chunk", { tokens, region, session, bytes: value.byteLength });
+                firstChunk = false;
+              }
+              controller.enqueue(value);
+            } catch (e) {
+              console.error("benchmark stream relay failed", e, { tokens, region, session });
+              controller.error(e);
+            }
+          },
+          cancel(reason) { return reader.cancel(reason); }
+        });
+        return new Response(relayed, { status: response.status, statusText: response.statusText, headers: response.headers });
       } catch (e) {
         console.error("benchmark route failed", e, { tokens, region, session, aId, tokId });
         return new Response("benchmark failed: " + e.message, { status: 502 });
@@ -168,10 +191,10 @@ export class Tokenizer extends DurableObject {
     const prefix = [id("<|startoftext|>"), id("<|im_start|>"), ...this.encode("user\\n")];
     const suffix = [id("<|im_end|>"), ...this.encode("\\n"), id("<|im_start|>"), ...this.encode("assistant\\n")];
     const slots = target - prefix.length - suffix.length;
-    let instruction = this.encode("Hi. Reply in one short sentence.");
-    if (slots < instruction.length) instruction = this.encode("Hi.");
+    let instruction = this.encode("Explain distributed systems briefly.");
+    if (slots < instruction.length) instruction = this.encode("Explain briefly.");
     if (slots < instruction.length) throw new Error("benchmark target shorter than chat template");
-    const filler = this.encode("Context. ");
+    const filler = this.encode("Distributed systems coordinate work across machines. ");
     if (!filler.length) throw new Error("benchmark filler tokenization returned no tokens");
     const content = [];
     while (content.length + instruction.length < slots) {
