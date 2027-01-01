@@ -84,3 +84,38 @@ test("binary prefill batches preserve sequential positions and shard KV state", 
   assert.equal(shard.sessions.get("0123456789abcdef").lastPosition, 1);
   assert.equal(shard.sessions.get("0123456789abcdef").kv.count, 2);
 });
+
+test("output projection endpoint scores one vocabulary chunk in the shard DO", async () => {
+  const weights = new Uint8Array(16), view = new DataView(weights.buffer);
+  [1, 2, 3, 4].forEach((value, index) => view.setFloat32(index * 4, value, true));
+  const shard = new Qwen3LayerShardDO({}, {
+    WEIGHTS: { get: async (key, options) => {
+      assert.equal(key, "output/chunk-0.bin");
+      assert.deepEqual(options, { range: { offset: 0, length: 16 } });
+      return { arrayBuffer: async () => weights.buffer };
+    }}
+  });
+  shard.manifest = {
+    hiddenSize: 2,
+    outputHead: { chunks: [{ objectKey: "output/chunk-0.bin", offset: 0, byteLength: 16, dtype: "F32", rowCount: 2, firstToken: 1 }] }
+  };
+  const input = new Uint8Array(8), inputView = new DataView(input.buffer);
+  inputView.setFloat32(0, 2, true); inputView.setFloat32(4, 1, true);
+  const response = await shard.fetch(new Request("https://shard/v1/output/project?chunkIndex=0", {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: input
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-output-chunk"), "0");
+  const output = new Float32Array(await response.arrayBuffer());
+  assert.deepEqual(Array.from(output), [4, 10]);
+});
+
+test("output projection endpoint rejects invalid chunks and hidden-state widths", async () => {
+  const shard = new Qwen3LayerShardDO({}, {});
+  shard.manifest = { hiddenSize: 2, outputHead: { chunks: [] } };
+  const unknown = await shard.fetch(new Request("https://shard/v1/output/project?chunkIndex=0", { method: "POST", body: new Uint8Array(8) }));
+  assert.equal(unknown.status, 404);
+  shard.manifest.outputHead.chunks.push({ objectKey: "chunk.bin", offset: 0, byteLength: 16, dtype: "F32", rowCount: 2, firstToken: 0 });
+  const wrongWidth = await shard.fetch(new Request("https://shard/v1/output/project?chunkIndex=0", { method: "POST", body: new Uint8Array(4) }));
+  assert.equal(wrongWidth.status, 400);
+});
