@@ -150,8 +150,9 @@ export class Shard extends DurableObject {
     for (let i = 0; i < n; i++) h = this.layers(new Float32Array(buf, i * 4096, 1024), first + i);
     return h.slice();
   }
-  async promptBatch(ids, region = "weur") {
-    const b = this.env.B.get(this.env.B.idFromName("lfm-b-" + region), { locationHint: region });
+  async promptBatch(ids, region = "weur", session = null) {
+    const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
+    const b = this.env.B.get(this.env.B.idFromName(bName), { locationHint: region });
     this.reset();
     let last = null;
     for (let at = 0; at < ids.length; at += 64) {
@@ -161,10 +162,11 @@ export class Shard extends DurableObject {
     }
     return last;
   }
-  async step(id, pos, wantLogits, region = "weur") {
+  async step(id, pos, wantLogits, region = "weur", session = null) {
     if (pos === 0) this.reset();
     let h = this.layers(this.embed(id), pos);
-    const b = this.env.B.get(this.env.B.idFromName("lfm-b-" + region), { locationHint: region });
+    const bName = session === null ? "lfm-b-" + region : "lfm-b-" + region + "-" + session;
+    const b = this.env.B.get(this.env.B.idFromName(bName), { locationHint: region });
     h = await b.run(h, pos);
     if (!wantLogits) return null;
     return this.head(h);
@@ -175,6 +177,7 @@ export class Shard extends DurableObject {
   async fetch(request) {
     const { ids, max, region: requestedRegion } = await request.json();
     const region = requestedRegion === "apac" ? "apac" : "weur";
+    const session = requestedRegion ? ids.length : null;
     if (this.busy && Date.now() - this.busy < 30000) return new Response("Busy with another reply, try again shortly.");
     this.busy = Date.now();
     const enc = new TextEncoder(), dec = new TextDecoder();
@@ -188,7 +191,7 @@ export class Shard extends DurableObject {
         try {
           if (!logits) {
             await this.load();
-            logits = this.head(await this.promptBatch(ids, region));
+            logits = this.head(await this.promptBatch(ids, region, session));
             pos = ids.length;
             started = Date.now();
           }
@@ -210,7 +213,7 @@ export class Shard extends DurableObject {
             this.busy = 0; c.close(); return;
           }
           this.busy = Date.now();
-          logits = await this.step(best, pos++, true, region);
+          logits = await this.step(best, pos++, true, region, session);
         } catch (e) {
           this.busy = 0; c.enqueue(enc.encode("\nError: " + e.message)); c.close();
         }
