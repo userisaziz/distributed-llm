@@ -10,7 +10,7 @@ test("embedding row decodes F32 and quantized Q4_K token rows",()=>{
 });
 test("RMSNorm returns normalized weighted vector",()=>{
   const out=rmsNorm(new Float32Array([3,4]),new Float32Array([1,1]),0);
-  assert.ok(Math.abs(out[0]-0.6)<1e-6);assert.ok(Math.abs(out[1]-0.8)<1e-6);
+  assert.ok(Math.abs(out[0]-(3/Math.sqrt(12.5)))<1e-6);assert.ok(Math.abs(out[1]-(4/Math.sqrt(12.5)))<1e-6);
 });
 test("output head projects one F32 vocabulary row",()=>{
   const bytes=new Uint8Array(2*2*4),v=new DataView(bytes.buffer);[1,2,3,4].forEach((x,i)=>v.setFloat32(i*4,x,true));
