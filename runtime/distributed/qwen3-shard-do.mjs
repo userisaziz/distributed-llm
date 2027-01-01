@@ -67,6 +67,8 @@ export class Qwen3LayerShardDO {
     }
     try{
       const loaded=await pending;
+      const raced=this.layerCache.get(layer);
+      if(raced)return raced;
       const budget=Number(this.env.QWEN3_LAYER_CACHE_BYTES||80*1024*1024);
       if(this.layerCacheBytes+loaded.weightBytes<=budget){
         this.layerCache.set(layer,loaded);
