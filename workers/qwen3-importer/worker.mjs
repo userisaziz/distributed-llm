@@ -38,6 +38,46 @@ async function callShard(env,id,url,init){
     }
   }
 }
+
+function nativeJobStream(upstream,jobId,modelName,includeRole=true){
+  const encoder=new TextEncoder(),completionId="chatcmpl-"+jobId.slice(0,24),created=Math.floor(Date.now()/1000);
+  const stream=new ReadableStream({
+    start(controller){
+      let closed=false,heartbeat=setInterval(()=>{if(!closed)try{controller.enqueue(encoder.encode("data: "+JSON.stringify({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[],ping:true})+"\n\n"));}catch{}},10000);
+      const emit=(value,seq)=>{if(closed)return;controller.enqueue(encoder.encode((seq!==undefined?"id: "+seq+"\n":"")+"data: "+JSON.stringify(value)+"\n\n"));};
+      const finish=()=>{if(closed)return;controller.enqueue(encoder.encode("data: [DONE]\n\n"));controller.close();closed=true;};
+      (async()=>{
+        if(includeRole)emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{role:"assistant"},finish_reason:null}]});
+        const reader=upstream.body.getReader(),decoder=new TextDecoder();let buffer="",terminal=false;
+        while(!terminal){
+          const part=await reader.read();
+          if(part.done)break;
+          buffer+=decoder.decode(part.value,{stream:true});
+          const events=buffer.split("\n\n");buffer=events.pop();
+          for(const event of events){
+            if(!event||event.startsWith(":"))continue;
+            let seq, item;
+            for(const line of event.split("\n")){
+              if(line.startsWith("id:"))seq=Number(line.slice(3).trim());
+              else if(line.startsWith("data:"))item=JSON.parse(line.slice(5).trim());
+            }
+            if(!item)continue;
+            if(item.type==="delta")emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{content:item.content},finish_reason:null}]},seq);
+            else if(item.type==="finish")emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{},finish_reason:item.reason||"stop"}]},seq);
+            else if(item.type==="error"){emit({error:{message:item.message||"native generation failed",type:"server_error",request_id:jobId}},seq);terminal=true;break;}
+            else if(item.type==="done"){terminal=true;break;}
+          }
+        }
+        if(!terminal)emit({error:{message:"native job event stream ended before a terminal event",type:"server_error",request_id:jobId}});
+        finish();
+      })().catch(error=>{try{emit({error:{message:error?.message||String(error),type:"server_error",request_id:jobId}});finish();}catch{closed=true;}}).finally(()=>clearInterval(heartbeat));
+    },
+    // A disconnected browser never cancels the durable inference job.
+    cancel(){}
+  });
+  return new Response(stream,{headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no","x-request-id":jobId,"x-job-id":jobId,"access-control-expose-headers":"x-request-id,x-job-id"}});
+}
+
 export default {
   async scheduled(controller,env){
     const key="qwen3-4b-q4km/v1/import/scheduled-progress.json";
