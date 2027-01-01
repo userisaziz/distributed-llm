@@ -8,10 +8,13 @@ export class Qwen3TextRuntime {
   }
   async *generate({messages,prompt,maxNewTokens=128,maxContextLength=4096,temperature=0,topK=0,topP=1,stopTokenIds=[],sessionId,signal}={}){
     if(!Number.isSafeInteger(maxNewTokens)||maxNewTokens<1||maxNewTokens>4096)throw new RangeError("maxNewTokens must be between 1 and 4096");
+    if(!Number.isSafeInteger(maxContextLength)||maxContextLength<1)throw new RangeError("maxContextLength must be positive");
     if((messages===undefined)===(prompt===undefined))throw new TypeError("provide exactly one of messages or prompt");
-    const text=messages?formatQwen3Chat(messages):prompt;
+    const text=messages!==undefined?formatQwen3Chat(messages):prompt;
+    if(typeof text!=="string")throw new TypeError("prompt must be a string or messages must be an array");
     const promptIds=this.tokenizer.encode(text);
     if(!promptIds.length)throw new Error("prompt produced no tokens");
+    if(promptIds.length+maxNewTokens>maxContextLength)throw new RangeError("prompt plus requested generation exceeds the model context limit");
     const kv=Object.create(null);let logits;
     for(let position=0;position<promptIds.length;position++){
       if(signal?.aborted)throw new DOMException("Generation aborted","AbortError");
