@@ -4,6 +4,7 @@ on:
   push:
     branches: [feat/r2-prepared-weights-ready]
     paths:
+      - ".github/workflows/validate-prepared-weights.yml"
       - "scripts/prepare-weights.mjs"
       - "scripts/validate-prepared-weights.mjs"
       - "workers/lfm-a/*.wasm"
