@@ -31,7 +31,7 @@
     {
       "type": "plain_text",
       "name": "KEEPALIVE_MS",
-      "text": "15000"
+      "text": "60000"
     }
   ],
   "observability": {
