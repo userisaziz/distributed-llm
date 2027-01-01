@@ -134,6 +134,64 @@ export default {
       if(!Number.isSafeInteger(topK)||topK<0||topK>512)return json({error:"top_k must be between 0 and 512"},400);
       const topP=Number(body.top_p??1);
       if(!Number.isFinite(topP)||topP<=0||topP>1)return json({error:"top_p must be greater than 0 and at most 1"},400);
+      // Native CPU backend: the durable gateway owns generation independently of
+      // this browser stream. A dropped client connection therefore does not cancel
+      // llama.cpp; clients can reconnect with GET /v1/jobs/{id}/events?after=N.
+      if(env.QWEN3_BACKEND_URL){
+        const base=env.QWEN3_BACKEND_URL.replace(/\\/$/,"");
+        if(!env.QWEN3_BACKEND_TOKEN)return json({error:"native backend token is not configured"},503);
+        const backendHeaders={"content-type":"application/json","authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN};
+        if(request.method==="GET"&&url.pathname==="/v1/text/health"){
+          const health=await fetch(base+"/health",{headers:{"authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN}});
+          const data=await health.json().catch(()=>({}));
+          return json({ok:health.ok&&data.ok===true,ready:health.ok&&data.ok===true,modelId:"Qwen3-4B",engine:"llama.cpp",reason:data.ok?undefined:"native_backend_unavailable"},health.ok?200:503);
+        }
+        if(request.method==="GET"){
+          const resume=url.pathname.match(/^\\/v1\\/jobs\\/([a-f0-9-]+)\\/events$/i);
+          if(resume){
+            const after=Math.max(0,Number(url.searchParams.get("after")||0));
+            const upstream=await fetch(base+"/v1/chat/jobs/"+resume[1]+"/events?after="+after,{headers:{"authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN}});
+            return new Response(upstream.body,{status:upstream.status,headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no"}});
+          }
+        }
+        const jobBody={messages:body.messages||[{role:"user",content:body.prompt}],model:"Qwen3-4B",max_tokens:requestedTokens,temperature,top_p:topP,top_k:topK,stream:true};
+        const createdJob=await fetch(base+"/v1/chat/jobs",{method:"POST",headers:backendHeaders,body:JSON.stringify(jobBody)});
+        const job=await createdJob.json().catch(()=>({}));
+        if(!createdJob.ok)return json({error:job.detail||job.error||"native inference backend rejected the job"},createdJob.status);
+        const jobId=job.id;
+        if(typeof jobId!=="string")return json({error:"native backend returned an invalid job id"},502);
+        const completionId="chatcmpl-"+jobId.slice(0,24),created=Math.floor(Date.now()/1000),modelName=body.model||"Qwen3-4B";
+        const upstream=await fetch(base+"/v1/chat/jobs/"+jobId+"/events?after=0",{headers:{"authorization":"Bearer "+env.QWEN3_BACKEND_TOKEN}});
+        if(!upstream.ok||!upstream.body)return json({error:"could not attach to native inference job",job_id:jobId},502);
+        if(body.stream===false){
+          const textParts=[];const reader=upstream.body.getReader();const decoder=new TextDecoder();let buffer="",finished=false;
+          while(!finished){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});const events=buffer.split(/\\r?\\n\\r?\\n/);buffer=events.pop();for(const event of events){const line=event.split(/\\r?\\n/).find(x=>x.startsWith("data:"));if(!line)continue;const item=JSON.parse(line.slice(5).trim());if(item.type==="delta")textParts.push(item.content||"");if(item.type==="done"||item.type==="error")finished=true;if(item.type==="error")return json({ok:false,error:item.message,job_id:jobId},500);}}
+          const text=textParts.join("");
+          if(openAI)return json({id:completionId,object:"chat.completion",created,model:modelName,choices:[{index:0,message:{role:"assistant",content:text},finish_reason:"stop"}]});
+          return json({ok:true,model:modelName,text,job_id:jobId});
+        }
+        const encoder=new TextEncoder();
+        const stream=new ReadableStream({
+          start(controller){
+            let closed=false,heartbeat=setInterval(()=>{if(!closed)try{controller.enqueue(encoder.encode("data: "+JSON.stringify({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[],ping:true})+"\\n\\n"));}catch{}},10000);
+            const emit=value=>{if(!closed)controller.enqueue(encoder.encode("data: "+JSON.stringify(value)+"\\n\\n"));};
+            (async()=>{
+              emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{role:"assistant"},finish_reason:null}]});
+              const reader=upstream.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false;
+              while(!finished){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});const events=buffer.split(/\\r?\\n\\r?\\n/);buffer=events.pop();for(const event of events){let seq=null,item=null;for(const line of event.split(/\\r?\\n/)){if(line.startsWith("id:"))seq=Number(line.slice(3).trim());if(line.startsWith("data:"))item=JSON.parse(line.slice(5).trim());}if(!item)continue;
+                if(item.type==="delta")emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{content:item.content},finish_reason:null}]});
+                else if(item.type==="finish")emit({id:completionId,object:"chat.completion.chunk",created,model:modelName,choices:[{index:0,delta:{},finish_reason:item.reason||"stop"}]});
+                else if(item.type==="error"){emit({error:{message:item.message||"native generation failed",type:"server_error",request_id:jobId}});finished=true;}
+                else if(item.type==="done"){finished=true;}
+              }}
+              if(!closed){controller.enqueue(encoder.encode("data: [DONE]\\n\\n"));controller.close();closed=true;}
+            })().catch(error=>{try{emit({error:{message:error?.message||String(error),type:"server_error",request_id:jobId}});controller.enqueue(encoder.encode("data: [DONE]\\n\\n"));controller.close();}catch{}closed=true;}).finally(()=>clearInterval(heartbeat));
+          },
+          // Deliberately do not cancel the backend job when the browser disconnects.
+          cancel(){ }
+        });
+        return new Response(stream,{headers:{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-cache, no-transform","x-accel-buffering":"no","x-request-id":jobId,"x-job-id":jobId,"access-control-expose-headers":"x-request-id,x-job-id"}});
+      }
       const manifestKey=env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json",manifestObj=await env.WEIGHTS.get(manifestKey);
       if(!manifestObj)return json({error:"Qwen3 manifest is not finalized"},503);
       const manifest=await manifestObj.json();
