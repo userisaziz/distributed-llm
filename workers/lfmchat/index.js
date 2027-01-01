@@ -41,39 +41,48 @@ export default {
       try { body = await request.json(); } catch { return Response.json({ error: "invalid JSON" }, { status: 400 }); }
       const tokens = Number(body.tokens);
       if (![17, 128, 498].includes(tokens)) return Response.json({ error: "tokens must be 17, 128, or 498" }, { status: 400 });
-      const session = typeof body.session === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(body.session) ? body.session : "parity-" + tokens;
+      const session = typeof body.session === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(body.session) ? body.session : "parity-" + crypto.randomUUID().replace(/-/g, "");
       const ids = await env.TOK.get(env.TOK.idFromName("t-parity-" + tokens + "-" + session), { locationHint: "weur" }).benchmarkPrompt(tokens);
-      const prepared = env.A.get(env.A.idFromName("lfm-a-parity-" + tokens + "-" + session), { locationHint: "weur" });
-      const reference = env.REF_A.get(env.REF_A.idFromName("lfm-a-parity-" + tokens + "-" + session), { locationHint: "weur" });
-      const payload = JSON.stringify({ ids, region: "weur", session });
-      const [p, r] = await Promise.all([
-        prepared.fetch("https://prepared/debug/logits", { method: "POST", body: payload }),
-        reference.fetch("https://reference/debug/logits", { method: "POST", body: JSON.stringify({ ids, session }) })
+      if (ids.length !== tokens) return Response.json({ error: "tokenizer length mismatch", expected: tokens, actual: ids.length }, { status: 502 });
+      const preparedWeur = env.A.get(env.A.idFromName("lfm-a-parity-weur-" + tokens + "-" + session), { locationHint: "weur" });
+      const preparedApac = env.A.get(env.A.idFromName("lfm-a-parity-apac-" + tokens + "-" + session), { locationHint: "apac" });
+      const reference = env.REF_A.get(env.REF_A.idFromName("lfm-a-parity-ref-" + tokens + "-" + session), { locationHint: "weur" });
+      const [pw, pa, rr] = await Promise.all([
+        preparedWeur.fetch("https://prepared-weur/debug/logits", { method: "POST", body: JSON.stringify({ ids, region: "weur", session: session + "-weur" }) }),
+        preparedApac.fetch("https://prepared-apac/debug/logits", { method: "POST", body: JSON.stringify({ ids, region: "apac", session: session + "-apac" }) }),
+        reference.fetch("https://reference/debug/logits", { method: "POST", body: JSON.stringify({ ids, session: session + "-ref" }) })
       ]);
-      if (!p.ok || !r.ok) {
-        const [pe, re] = await Promise.all([p.text(), r.text()]);
-        return Response.json({ error: "logits endpoint failed", prepared_status: p.status, reference_status: r.status, prepared_error: pe, reference_error: re }, { status: 502 });
+      if (!pw.ok || !pa.ok || !rr.ok) {
+        const [pwe, pae, re] = await Promise.all([pw.text(), pa.text(), rr.text()]);
+        return Response.json({ error: "logits endpoint failed", weur_status: pw.status, apac_status: pa.status, reference_status: rr.status, weur_error: pwe, apac_error: pae, reference_error: re }, { status: 502 });
       }
-      const [pv, rv] = await Promise.all([p.json(), r.json()]);
-      const x = pv.logits, y = rv.logits;
-      if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return Response.json({ error: "logit vector mismatch", prepared_length: x?.length, reference_length: y?.length }, { status: 502 });
-      let maxAbs = 0, maxRel = 0, sumSq = 0, dot = 0, normX = 0, normY = 0, topX = 0, topY = 0;
-      const top = (v) => { const a = []; for (let i = 0; i < v.length; i++) { let at = a.length; while (at > 0 && v[i] > v[a[at - 1]]) at--; if (at < 5) { a.splice(at, 0, i); if (a.length > 5) a.pop(); } } return a; };
-      for (let i = 0; i < x.length; i++) {
-        const d = x[i] - y[i], ad = Math.abs(d);
-        if (ad > maxAbs) maxAbs = ad;
-        const rel = ad / Math.max(Math.abs(y[i]), 1e-8);
-        if (rel > maxRel) maxRel = rel;
-        sumSq += d * d; dot += x[i] * y[i]; normX += x[i] * x[i]; normY += y[i] * y[i];
-        if (x[i] > x[topX]) topX = i;
-        if (y[i] > y[topY]) topY = i;
-      }
-      const tx = top(x), ty = top(y), overlap = tx.filter(i => ty.includes(i)).length;
+      const [wv, av, rv] = await Promise.all([pw.json(), pa.json(), rr.json()]);
+      const metrics = (x, y) => {
+        if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return { error: "logit vector mismatch", x_length: x?.length, y_length: y?.length };
+        let maxAbs = 0, maxRel = 0, sumSq = 0, dot = 0, normX = 0, normY = 0, topX = 0, topY = 0;
+        const top = (v) => { const a = []; for (let i = 0; i < v.length; i++) { let at = a.length; while (at > 0 && v[i] > v[a[at - 1]]) at--; if (at < 5) { a.splice(at, 0, i); if (a.length > 5) a.pop(); } } return a; };
+        for (let i = 0; i < x.length; i++) {
+          const d = x[i] - y[i], ad = Math.abs(d);
+          if (ad > maxAbs) maxAbs = ad;
+          const rel = ad / Math.max(Math.abs(y[i]), 1e-8);
+          if (rel > maxRel) maxRel = rel;
+          sumSq += d * d; dot += x[i] * y[i]; normX += x[i] * x[i]; normY += y[i] * y[i];
+          if (x[i] > x[topX]) topX = i;
+          if (y[i] > y[topY]) topY = i;
+        }
+        const tx = top(x), ty = top(y);
+        return {
+          max_abs_diff: maxAbs, rms_diff: Math.sqrt(sumSq / x.length),
+          max_relative_diff: maxRel, cosine_similarity: dot / Math.sqrt(normX * normY),
+          top1_match: topX === topY, prepared_top1: topX, reference_top1: topY,
+          top5_overlap: tx.filter(i => ty.includes(i)).length
+        };
+      };
       return Response.json({
-        input_tokens: tokens, logits: x.length, max_abs_diff: maxAbs,
-        rms_diff: Math.sqrt(sumSq / x.length), max_relative_diff: maxRel,
-        cosine_similarity: dot / Math.sqrt(normX * normY), top1_match: topX === topY,
-        prepared_top1: topX, reference_top1: topY, top5_overlap: overlap
+        input_tokens: tokens, logits: wv.logits?.length,
+        weur_vs_reference: metrics(wv.logits, rv.logits),
+        apac_vs_reference: metrics(av.logits, rv.logits),
+        apac_vs_weur: metrics(av.logits, wv.logits)
       });
     }
     if (pathname === "/api/benchmark" && request.method === "POST") {
