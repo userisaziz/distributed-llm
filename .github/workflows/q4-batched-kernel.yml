@@ -45,7 +45,7 @@ jobs:
           const names = WebAssembly.Module.exports(mod).map(x => x.name);
           if (!names.includes('q4_matmul_batch')) throw new Error('missing q4_matmul_batch export');
           const memory = new WebAssembly.Memory({ initial: 2 });
-          const { instance } = await WebAssembly.instantiate(mod, { env: { memory } });
+          const instance = await WebAssembly.instantiate(mod, { env: { memory } });
           if (typeof instance.exports.q4_matmul_batch !== 'function') throw new Error('kernel did not instantiate');
           if (WebAssembly.Module.imports(mod).some(x => x.module === 'env' && x.name === 'memory') === false) throw new Error('kernel must import the shared linear memory');
           console.log('WASM kernel compiled and exported successfully; bytes=' + bytes.length);
