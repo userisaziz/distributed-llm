@@ -17,5 +17,5 @@ test("GGUF header-range mode parses tensor metadata without requiring tensor pay
   const parsed=parseGGUF(header,{allowTruncatedTensorData:true});
   assert.equal(parsed.tensors.length,1);assert.equal(parsed.tensors[0].name,"blk.0.attn_q.weight");
   assert.equal(parsed.tensors[0].offset,header.length);assert.equal(parsed.tensors[0].byteLength,18);
-  assert.throws(()=>parseGGUF(header),/tensor offset outside GGUF/);
+  assert.throws(()=>parseGGUF(header),/tensor data outside GGUF/);
 });
