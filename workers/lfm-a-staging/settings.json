@@ -42,5 +42,6 @@
     "traces": {
       "enabled": false
     }
-  }
+  },
+  "staging": true
 }
