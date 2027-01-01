@@ -1,0 +1,31 @@
+name: Qwen3 live generation smoke test
+
+on:
+  push:
+    branches: ["test/qwen3-live-generation-smoke"]
+    paths:
+      - "scripts/qwen3-live-generation-smoke.mjs"
+      - ".github/workflows/qwen3-live-generation-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qwen3-live-generation-smoke
+  cancel-in-progress: false
+
+jobs:
+  live-generation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify real Qwen3 text generation on staging
+        env:
+          QWEN3_STAGING_URL: https://qwen3-4b-shards-staging.azizadnan370.workers.dev
+          QWEN3_GENERATION_ATTEMPTS: "3"
+        run: node scripts/qwen3-live-generation-smoke.mjs
