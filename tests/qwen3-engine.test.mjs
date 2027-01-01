@@ -27,7 +27,7 @@ test("Qwen3 decoder executes prefill and autoregressive decode with isolated KV 
 test("Qwen3 decoder validates tensor sizes and context bounds",()=>{
   const f=fixture();f.tensors["model.layers.0.self_attn.q_proj.weight"]=new Float32Array(3);
   assert.throws(()=>new Qwen3Decoder(f),/q_proj has/);
-  const g=fixture(),m=new Qwen3Decoder(g,{maxContext:2});
+  const g=fixture(),m=new Qwen3Decoder({...g,maxContext:2});
   assert.throws(()=>m.prefill([1,2,3]),/context/);
 });
 test("Qwen3 greedy generation returns token IDs and respects EOS",()=>{
