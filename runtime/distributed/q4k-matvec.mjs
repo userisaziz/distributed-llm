@@ -22,24 +22,34 @@ export function decodeQ4KBlock(bytes,offset=0){
   return out;
 }
 /** Fused Q4_K dot product; no temporary dequantized block or scale-array allocations. */
+/** Fused Q4_K dot product. Input group sums are shared across all output rows,
+ * so affine zero-point terms are computed once per block rather than per weight. */
 export function q4kMatvec({bytes,input,outputSize,inputSize}){
   if(!(input instanceof Float32Array)||!(bytes instanceof Uint8Array))throw new TypeError("Q4_K matvec requires Uint8Array weights and Float32Array input");
   if(!Number.isSafeInteger(inputSize)||!Number.isSafeInteger(outputSize)||input.length!==inputSize||inputSize%256!==0||bytes.length!==outputSize*(inputSize/256)*144)throw new RangeError("Q4_K matrix dimensions or byte length mismatch");
   const out=new Float32Array(outputSize),blocksPerRow=inputSize/256,view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  // Each Q4_K block has eight 32-value lanes. Their input sums are independent
+  // of the output row and are reused for every row in the matrix.
+  const inputSums=new Float64Array(blocksPerRow*8);
+  for(let bi=0;bi<blocksPerRow;bi++){
+    const xBase=bi*256;
+    for(let g=0;g<4;g++){
+      const x0=xBase+g*64;let low=0,high=0;
+      for(let j=0;j<32;j++){low+=input[x0+j];high+=input[x0+j+32];}
+      inputSums[bi*8+g*2]=low;
+      inputSums[bi*8+g*2+1]=high;
+    }
+  }
   for(let row=0;row<outputSize;row++){
     let sum=0,base=row*blocksPerRow*144;
     for(let bi=0;bi<blocksPerRow;bi++){
       const off=base+bi*144,d=halfToFloat(view.getUint16(off,true)),dm=halfToFloat(view.getUint16(off+2,true)),sc=off+4,packed=off+16,xBase=bi*256;
       for(let g=0;g<4;g++){
-        const i0=g*2,i1=i0+1;
-        const s0=scaleAt(i0,bytes,sc),m0=minAt(i0,bytes,sc);
-        const s1=scaleAt(i1,bytes,sc),m1=minAt(i1,bytes,sc);
+        const i0=g*2,i1=i0+1,s0=scaleAt(i0,bytes,sc),m0=minAt(i0,bytes,sc),s1=scaleAt(i1,bytes,sc),m1=minAt(i1,bytes,sc);
         const a=d*s0,b=dm*m0,c=d*s1,e=dm*m1,qBase=packed+g*32,x0=xBase+g*64;
-        for(let j=0;j<32;j++){
-          const q=bytes[qBase+j];
-          sum+=(a*(q&15)-b)*input[x0+j];
-          sum+=(c*(q>>>4)-e)*input[x0+j+32];
-        }
+        let dotLow=0,dotHigh=0;
+        for(let j=0;j<32;j++){const q=bytes[qBase+j];dotLow+=(q&15)*input[x0+j];dotHigh+=(q>>>4)*input[x0+j+32];}
+        sum+=a*dotLow-b*inputSums[bi*8+g*2]+c*dotHigh-e*inputSums[bi*8+g*2+1];
       }
     }
     out[row]=sum;
