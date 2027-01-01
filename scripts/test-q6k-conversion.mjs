@@ -32,9 +32,6 @@ function originalStreamingConversion(src, dst, blocks) {
       let max = 0;
       for (let j = 0; j < 32; j++) if (Math.abs(y[k + j]) > Math.abs(max)) max = y[k + j];
       const hd = half(max / -8), dq = f16(hd), inv = dq ? 1 / dq : 0;
-      blk[0] = blk[0]; // keep the reference loop structurally independent
-      const out = dst;
-      void out;
       const loBytes = [];
       for (let j = 0; j < 16; j++) {
         const lo = Math.min(15, Math.trunc(y[k + j] * inv + 8.5));
