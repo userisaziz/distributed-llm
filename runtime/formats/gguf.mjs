@@ -55,8 +55,8 @@ export function parseGGUF(input, { allowTruncatedTensorData = false } = {}) {
   const known=tensors.filter(t=>t.byteLength!==null).sort((a,b)=>a.relativeOffset-b.relativeOffset);
   for(let i=0;i<tensors.length;i++){
     const t=tensors[i];t.offset=dataOffset+t.relativeOffset;
-    if(t.offset>bytes.byteLength)throw new RangeError("tensor offset outside GGUF: "+t.name);
-    if(t.byteLength!==null&&t.offset+t.byteLength>bytes.byteLength)throw new RangeError("tensor data outside GGUF: "+t.name);
+    if(!allowTruncatedTensorData&&t.offset>bytes.byteLength)throw new RangeError("tensor offset outside GGUF: "+t.name);
+    if(!allowTruncatedTensorData&&t.byteLength!==null&&t.offset+t.byteLength>bytes.byteLength)throw new RangeError("tensor data outside GGUF: "+t.name);
     if(t.relativeOffset%alignment!==0)throw new RangeError("tensor offset is not aligned: "+t.name);
   }
   for(let i=1;i<known.length;i++)if(known[i-1].relativeOffset+known[i-1].byteLength>known[i].relativeOffset)throw new RangeError("overlapping GGUF tensors: "+known[i-1].name+" and "+known[i].name);
