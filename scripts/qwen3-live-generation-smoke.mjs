@@ -1,5 +1,5 @@
 const base=(process.env.QWEN3_STAGING_URL||"https://qwen3-4b-shards-staging.azizadnan370.workers.dev").replace(/\/$/,"");
-const attempts=Math.max(1,Math.min(5,Number(process.env.QWEN3_GENERATION_ATTEMPTS||3)));
+const attempts=Math.max(1,Math.min(3,Number(process.env.QWEN3_GENERATION_ATTEMPTS||1)));
 const healthResponse=await fetch(base+"/v1/text/health",{signal:AbortSignal.timeout(20000)});
 const health=await healthResponse.json().catch(()=>({}));
 console.log(JSON.stringify({type:"health",status:healthResponse.status,body:health}));
@@ -16,17 +16,20 @@ for(let attempt=1;attempt<=attempts;attempt++){
       body:JSON.stringify({prompt,max_new_tokens:4,temperature:0,stream:false}),
       signal:AbortSignal.timeout(240000)
     });
-    const payload=await response.json().catch(async()=>({raw:""}));
+    const rawBody=await response.text();
+    let payload={};
+    try{payload=JSON.parse(rawBody);}catch{payload={raw:rawBody.slice(0,2000)};}
     const elapsedMs=Date.now()-started;
     const text=typeof payload.text==="string"?payload.text:"";
     const generatedTokens=Number(payload.generatedTokens||0);
     const success=response.ok&&payload.ok===true&&generatedTokens>0&&text.trim().length>0;
-    console.log(JSON.stringify({type:"generation_attempt",attempt,status:response.status,elapsed_ms:elapsedMs,generated_tokens:generatedTokens,text:text.slice(0,200),success,error:payload.error||null}));
+    const diagnostics={type:"generation_attempt",attempt,status:response.status,elapsed_ms:elapsedMs,content_type:response.headers.get("content-type"),cf_ray:response.headers.get("cf-ray"),generated_tokens:generatedTokens,text:text.slice(0,200),success,error:payload.error||null,response_body:rawBody.slice(0,2000)};
+    console.log(JSON.stringify(diagnostics));
     if(success){
       console.log(JSON.stringify({type:"QWEN3_LIVE_GENERATION_PASS",model:payload.model,prompt_tokens:payload.promptTokens,generated_tokens:generatedTokens,output:text,attempt}));
       process.exit(0);
     }
-    failures.push({attempt,status:response.status,error:payload.error||"empty generated text",generatedTokens,text});
+    failures.push({attempt,status:response.status,error:payload.error||"empty generated text",generatedTokens,text,responseBody:rawBody.slice(0,2000)});
   }catch(error){
     const item={attempt,error:String(error),elapsed_ms:Date.now()-started};
     failures.push(item);
