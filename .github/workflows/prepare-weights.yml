@@ -1,0 +1,38 @@
+name: Prepare and upload model weights
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/r2-prepared-weights
+    paths:
+      - '.github/workflows/prepare-weights.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax-check and build packed artifacts
+        run: |
+          node --check scripts/prepare-weights.mjs
+          node --check scripts/validate-prepared-weights.mjs
+          node --check scripts/upload-prepared-weights.mjs
+          node scripts/prepare-weights.mjs
+          node scripts/validate-prepared-weights.mjs
+      - name: Install S3 client
+        run: npm install --no-save --no-package-lock @aws-sdk/client-s3
+      - name: Upload and verify prepared artifacts in R2
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CF_ACCOUNT_ID: "42f6031dde7b1a28c26aa6815192b08d"
+          R2_BUCKET: distributed-llm-weights
+        run: node scripts/upload-prepared-weights.mjs
