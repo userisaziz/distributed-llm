@@ -32,3 +32,13 @@ test("chunked vocabulary projection fills the correct token positions",async()=>
   const logits=await projectVocabulary({bucket,chunks:[{firstToken:2,rowCount:2,dtype:"F32",objectKey:"head/2.bin",offset:0,byteLength:16}],hidden:new Float32Array([1,1]),hiddenSize:2,vocabSize:4});
   assert.deepEqual([...logits],[0,0,3,7]);
 });
+
+test("output projection bounds concurrent R2 chunk reads",async()=>{
+  let active=0,maxActive=0;
+  const chunks=Array.from({length:5},(_,i)=>({firstToken:i,rowCount:1,dtype:"F32",objectKey:"chunk/"+i,offset:0,byteLength:4}));
+  const bucket={get:async(key)=>{active++;maxActive=Math.max(maxActive,active);await new Promise(resolve=>setTimeout(resolve,2));const index=Number(key.split("/").at(-1));const bytes=new Uint8Array(4);new DataView(bytes.buffer).setFloat32(0,index+1,true);active--;return {arrayBuffer:async()=>bytes.buffer};}};
+  const {projectVocabulary}=await import("../runtime/distributed/qwen3-output.mjs");
+  const logits=await projectVocabulary({bucket,chunks,hidden:new Float32Array([1]),hiddenSize:1,vocabSize:5,concurrency:2});
+  assert.deepEqual([...logits],[1,2,3,4,5]);
+  assert.ok(maxActive<=2);
+});
