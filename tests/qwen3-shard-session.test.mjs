@@ -27,3 +27,36 @@ test("pruneSessions keeps active sessions and defaults to a two-minute TTL", () 
 });
 
 // Keep this fix on a CI-enabled feature branch.
+
+test("binary hidden-state requests round-trip without JSON arrays", async () => {
+  const shard = new Qwen3LayerShardDO({}, { MAX_SESSIONS: "1" });
+  shard.manifest = { hiddenSize: 2, contextLength: 8, runtimeContextLength: 8 };
+  shard.load = async shardId => ({ shardId });
+  shard.executor = { forward: ({ hidden }) => Float32Array.from(hidden, value => value + 0.5) };
+  const input = new Uint8Array(8), view = new DataView(input.buffer);
+  view.setFloat32(0, 1.25, true); view.setFloat32(4, -2, true);
+  const request = new Request("https://shard/v1/layers/forward?shardId=0&sessionId=0123456789abcdef&position=0", {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: input
+  });
+  const response = await shard.fetch(request);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/octet-stream");
+  const output = new DataView(await response.arrayBuffer());
+  assert.equal(output.getFloat32(0, true), 1.75);
+  assert.equal(output.getFloat32(4, true), -1.5);
+});
+test("binary hidden-state requests reject wrong widths and non-finite values", async () => {
+  const shard = new Qwen3LayerShardDO({}, {});
+  shard.manifest = { hiddenSize: 2, contextLength: 8, runtimeContextLength: 8 };
+  shard.load = async shardId => ({ shardId });
+  shard.executor = { forward: ({ hidden }) => hidden };
+  const badWidth = await shard.fetch(new Request("https://shard/v1/layers/forward?shardId=0&sessionId=0123456789abcdef&position=0", {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(4)
+  }));
+  assert.equal(badWidth.status, 400);
+  const values = new Float32Array([1, Number.NaN]);
+  const nonFinite = await shard.fetch(new Request("https://shard/v1/layers/forward?shardId=0&sessionId=0123456789abcdef&position=0", {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(values.buffer)
+  }));
+  assert.equal(nonFinite.status, 400);
+});
