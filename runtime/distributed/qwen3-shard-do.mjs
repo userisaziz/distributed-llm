@@ -1,28 +1,101 @@
 import { assertShardManifest } from "./shard-manifest.mjs";
-import { loadAssignedShard, readJsonObject } from "./r2-shard-loader.mjs";
+import { loadAssignedLayer, readJsonObject } from "./r2-shard-loader.mjs";
 import { Qwen3ShardExecutor } from "./qwen3-executor.mjs";
 import { projectVocabularyChunk } from "./qwen3-output.mjs";
 
 export class Qwen3LayerShardDO {
-  constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;}
+  constructor(ctx,env){this.ctx=ctx;this.env=env;this.loaded=null;this.manifest=null;this.sessions=new Map();this.executor=null;this.outputChunkCache=new Map();this.layerCache=new Map();this.layerLoadPromises=new Map();this.layerCacheBytes=0;}
+  sessionKey(id){return "qwen3-session:"+id;}
+  sessionTtl(){
+    const configured=Number(this.env.SESSION_TTL_MS||900000);
+    return Number.isFinite(configured)&&configured>=1000?configured:900000;
+  }
   pruneSessions(now=Date.now()){
-    const configured=Number(this.env.SESSION_TTL_MS||120000);
-    const ttl=Number.isFinite(configured)&&configured>=1000?configured:120000;
+    const ttl=this.sessionTtl();
     let removed=0;
     for(const [id,state] of this.sessions){
       const lastActivity=Number(state.lastActivity||state.createdAt||0);
-      if(!lastActivity||now-lastActivity>ttl){this.sessions.delete(id);removed++;}
+      if(!lastActivity||now-lastActivity>ttl){
+        this.sessions.delete(id);
+        if(this.ctx?.storage?.delete)this.ctx.storage.delete(this.sessionKey(id)).catch(()=>{});
+        removed++;
+      }
     }
     return removed;
+  }
+  async getSession(id){
+    let state=this.sessions.get(id);
+    if(!state&&this.ctx?.storage?.get)state=await this.ctx.storage.get(this.sessionKey(id));
+    if(!state)return null;
+    const lastActivity=Number(state.lastActivity||state.createdAt||0);
+    if(!lastActivity||Date.now()-lastActivity>this.sessionTtl()){
+      this.sessions.delete(id);
+      if(this.ctx?.storage?.delete)await this.ctx.storage.delete(this.sessionKey(id));
+      return null;
+    }
+    this.sessions.set(id,state);
+    return state;
+  }
+  async saveSession(id,state){
+    this.sessions.set(id,state);
+    if(this.ctx?.storage?.put)await this.ctx.storage.put(this.sessionKey(id),state);
+  }
+  async deleteSession(id){
+    this.sessions.delete(id);
+    if(this.ctx?.storage?.delete)await this.ctx.storage.delete(this.sessionKey(id));
   }
   async load(shardId){
     if(this.loaded){if(this.loaded.shardId!==shardId)throw new Error("Durable Object is pinned to a different shard id");return this.loaded;}
     const key=this.env.MODEL_MANIFEST_KEY||"qwen3-4b-q4km/v1/manifest.json";
     this.manifest=assertShardManifest(await readJsonObject(this.env.WEIGHTS,key));
     if(!Number.isSafeInteger(shardId)||shardId<0)throw new Error("request must identify a valid shard id");
-    this.loaded=await loadAssignedShard({bucket:this.env.WEIGHTS,manifest:this.manifest,shardId});
+    const descriptor=this.manifest.shards.find(x=>x.id===shardId);
+    if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
+    // Keep only the descriptor resident; weights are fetched one layer at a time.
+    this.loaded={modelId:this.manifest.modelId,shardId,firstLayer:descriptor.firstLayer,lastLayerExclusive:descriptor.lastLayerExclusive,tensors:Object.create(null),weightBytes:0};
+    this.layerCache=new Map();this.layerLoadPromises=new Map();this.layerCacheBytes=0;
     this.executor=new Qwen3ShardExecutor(this.manifest);
     return this.loaded;
+  }
+  async getLayerWeights(shardId,layer){
+    const cached=this.layerCache.get(layer);
+    if(cached)return cached;
+    let pending=this.layerLoadPromises.get(layer);
+    if(!pending){
+      pending=loadAssignedLayer({bucket:this.env.WEIGHTS,manifest:this.manifest,shardId,layer});
+      this.layerLoadPromises.set(layer,pending);
+    }
+    try{
+      const loaded=await pending;
+      const raced=this.layerCache.get(layer);
+      if(raced)return raced;
+      const budget=Number(this.env.QWEN3_LAYER_CACHE_BYTES||80*1024*1024);
+      if(this.layerCacheBytes+loaded.weightBytes<=budget){
+        this.layerCache.set(layer,loaded);
+        this.layerCacheBytes+=loaded.weightBytes;
+        if(this.loaded)this.loaded.weightBytes=this.layerCacheBytes;
+      }
+      return loaded;
+    }finally{this.layerLoadPromises.delete(layer);}
+  }
+  async forwardBatchLayers(shardId,hiddenBatch,startPosition,kv){
+    if(!Array.isArray(this.manifest?.shards)){
+      return hiddenBatch.map((hidden,i)=>this.executor.forward({shard:this.loaded,hidden,position:startPosition+i,kv}));
+    }
+    const descriptor=this.manifest.shards.find(x=>x.id===shardId);
+    if(!descriptor)throw new RangeError("unknown shard id: "+shardId);
+    let current=hiddenBatch.map(x=>new Float32Array(x));
+    for(let layer=descriptor.firstLayer;layer<descriptor.lastLayerExclusive;layer++){
+      const loaded=await this.getLayerWeights(shardId,layer);
+      for(let token=0;token<current.length;token++){
+        current[token]=this.executor.forward({shard:loaded,hidden:current[token],position:startPosition+token,kv});
+      }
+    }
+    return current;
+  }
+  async forwardLayers(shardId,hidden,position,kv){
+    const result=await this.forwardBatchLayers(shardId,[hidden],position,kv);
+    return result[0];
   }
   async fetch(request){
     const url=new URL(request.url);
@@ -41,21 +114,32 @@ export class Qwen3LayerShardDO {
       if(inputBytes.byteLength!==this.manifest.hiddenSize*4)return Response.json({error:"output projection hidden-state width mismatch"},{status:400});
       const inputView=new DataView(inputBytes.buffer,inputBytes.byteOffset,inputBytes.byteLength),hidden=new Float32Array(this.manifest.hiddenSize);
       for(let i=0;i<hidden.length;i++){hidden[i]=inputView.getFloat32(i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"output projection hidden state contains a non-finite value"},{status:400});}
-      const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
-      const object=await this.env.WEIGHTS.get(chunk.objectKey,options);
-      if(!object)return Response.json({error:"missing output-head chunk "+chunk.objectKey},{status:404});
-      const weights=new Uint8Array(await object.arrayBuffer());
-      if(weights.byteLength!==chunk.byteLength)return Response.json({error:"output-head chunk byte length mismatch"},{status:500});
+      let weights=this.outputChunkCache.get(chunkIndex),cacheStatus=weights?"hit":"miss";
+      if(!weights){
+        const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
+        const object=await this.env.WEIGHTS.get(chunk.objectKey,options);
+        if(!object)return Response.json({error:"missing output-head chunk "+chunk.objectKey},{status:404});
+        weights=new Uint8Array(await object.arrayBuffer());
+        if(weights.byteLength!==chunk.byteLength)return Response.json({error:"output-head chunk byte length mismatch"},{status:500});
+        // Keep at most one output chunk per shard DO and reserve 32 MiB for
+        // transient inference buffers under the 128 MiB DO memory ceiling.
+        const cacheBudget=Math.max(0,96*1024*1024-Number(this.loaded?.weightBytes||0));
+        if(weights.byteLength<=cacheBudget&&weights.byteLength<=32*1024*1024){
+          this.outputChunkCache.clear();
+          this.outputChunkCache.set(chunkIndex,weights);
+          cacheStatus="stored";
+        }else cacheStatus="bypass-memory-budget";
+      }
       const logits=projectVocabularyChunk({bytes:weights,dtype:chunk.dtype,hidden,hiddenSize:this.manifest.hiddenSize,rowCount:chunk.rowCount});
       const result=new Uint8Array(logits.length*4),resultView=new DataView(result.buffer);
       for(let i=0;i<logits.length;i++)resultView.setFloat32(i*4,logits[i],true);
-      return new Response(result,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-output-chunk":String(chunkIndex)}});
+      return new Response(result,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-output-chunk":String(chunkIndex),"x-output-weight-cache":cacheStatus}});
     }
     if(request.method==="POST"&&url.pathname==="/v1/session/close"){
       this.pruneSessions();
       const body=await request.json();
       if(typeof body.sessionId!=="string")return Response.json({error:"invalid sessionId"},{status:400});
-      this.sessions.delete(body.sessionId);
+      await this.deleteSession(body.sessionId);
       return Response.json({ok:true});
     }
     if(request.method!=="POST"||url.pathname!=="/v1/layers/forward")return new Response("Not found",{status:404});
@@ -74,7 +158,10 @@ export class Qwen3LayerShardDO {
       if(body.shardId!==shard.shardId)return Response.json({error:"shardId mismatch"},{status:400});
       const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength),count=bytes.byteLength/vectorBytes;
       if(body.position+count>maxContext)return Response.json({error:"prefill batch exceeds runtime context limit"},{status:413});
-      let state=this.sessions.get(body.sessionId);
+      let state=await this.getSession(body.sessionId);
+      if(state?.lastRequest?.kind==="batch"&&state.lastRequest.position===body.position&&state.lastRequest.count===count){
+        return new Response(state.lastRequest.output.slice(),{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count),"x-idempotent-replay":"1"}});
+      }
       if(!state){
         if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
         const maxSessions=Number(this.env.MAX_SESSIONS||1);
@@ -83,15 +170,19 @@ export class Qwen3LayerShardDO {
       }
       if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential prefill batch position"},{status:409});
       const inputView=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),output=new Uint8Array(bytes.byteLength),outputView=new DataView(output.buffer);
+      const hiddenBatch=[];
       for(let token=0;token<count;token++){
         const hidden=new Float32Array(width),base=token*vectorBytes;
         for(let i=0;i<width;i++){hidden[i]=inputView.getFloat32(base+i*4,true);if(!Number.isFinite(hidden[i]))return Response.json({error:"prefill batch contains a non-finite value"},{status:400});}
-        const result=this.executor.forward({shard,hidden,position:body.position+token,kv:state.kv});
-        for(let i=0;i<width;i++)outputView.setFloat32(base+i*4,result[i],true);
-        state.lastPosition=body.position+token;state.lastActivity=Date.now();
+        hiddenBatch.push(hidden);
       }
-      this.sessions.set(body.sessionId,state);
-      return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count)}});
+      const nextKv=structuredClone(state.kv);
+      const results=await this.forwardBatchLayers(shard.shardId,hiddenBatch,body.position,nextKv);
+      for(let token=0;token<count;token++)for(let i=0;i<width;i++)outputView.setFloat32(token*vectorBytes+i*4,results[token][i],true);
+      state.kv=nextKv;state.lastPosition=body.position+count-1;state.lastActivity=Date.now();
+      state.lastRequest={kind:"batch",position:body.position,count,output:output.slice()};
+      await this.saveSession(body.sessionId,state);
+      return new Response(output,{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-prefill-batch-size":String(count),"x-layer-cache-bytes":String(this.layerCacheBytes)}});
     }
     let body,hiddenInput;
     if(binary){
@@ -118,7 +209,13 @@ export class Qwen3LayerShardDO {
     if(hiddenInput.length!==this.manifest.hiddenSize)return Response.json({error:"hidden state width mismatch"},{status:400});
     const maxContext=Math.min(this.manifest.runtimeContextLength||1024,this.manifest.contextLength);
     if(body.position>=maxContext)return Response.json({error:"runtime context limit reached; configured limit is "+maxContext},{status:413});
-    let state=this.sessions.get(body.sessionId);
+    let state=await this.getSession(body.sessionId);
+    if(state?.lastRequest?.kind==="decode"&&state.lastRequest.position===body.position&&state.lastRequest.binary===binary){
+      const replay=state.lastRequest.output;
+      return binary
+        ? new Response(replay.slice(),{headers:{"content-type":"application/octet-stream","cache-control":"no-store","x-idempotent-replay":"1"}})
+        : Response.json(replay);
+    }
     if(!state){
       if(body.position!==0)return Response.json({error:"session state expired; restart generation"},{status:410});
       const maxSessions=Number(this.env.MAX_SESSIONS||1);
@@ -126,16 +223,22 @@ export class Qwen3LayerShardDO {
       state={lastPosition:-1,createdAt:Date.now(),lastActivity:Date.now(),kv:Object.create(null)};
     }
     if(body.position!==state.lastPosition+1)return Response.json({error:"non-sequential position for session"},{status:409});
-    const hidden=this.executor.forward({shard,hidden:hiddenInput,position:body.position,kv:state.kv});
-    state.lastPosition=body.position;state.lastActivity=Date.now();this.sessions.set(body.sessionId,state);
-    // Each shard returns to the coordinator. The coordinator calls the next shard
-    // directly, keeping Durable Object fetch depth constant instead of nesting
-    // one DO fetch inside another (Cloudflare caps subrequest depth).
+    const nextKv=structuredClone(state.kv);
+    const hidden=await this.forwardLayers(shard.shardId,hiddenInput,body.position,nextKv);
+    state.kv=nextKv;state.lastPosition=body.position;state.lastActivity=Date.now();
+    let responseBody;
     if(binary){
       const bytes=new Uint8Array(hidden.length*4),view=new DataView(bytes.buffer);
       for(let i=0;i<hidden.length;i++)view.setFloat32(i*4,hidden[i],true);
-      return new Response(bytes,{headers:{"content-type":"application/octet-stream","cache-control":"no-store"}});
-    }
-    return Response.json({shardId:shard.shardId,position:body.position,hidden:Array.from(hidden)});
+      responseBody=bytes;
+    }else responseBody={shardId:shard.shardId,position:body.position,hidden:Array.from(hidden)};
+    state.lastRequest={kind:"decode",position:body.position,binary,output:binary?responseBody.slice():responseBody};
+    await this.saveSession(body.sessionId,state);
+    // Each shard returns to the coordinator. The coordinator calls the next shard
+    // directly, keeping Durable Object fetch depth constant instead of nesting
+    // one DO fetch inside another (Cloudflare caps subrequest depth).
+    return binary
+      ? new Response(responseBody,{headers:{"content-type":"application/octet-stream","cache-control":"no-store"}})
+      : Response.json(responseBody);
   }
 }

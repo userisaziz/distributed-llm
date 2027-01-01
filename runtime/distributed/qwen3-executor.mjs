@@ -1,15 +1,18 @@
 import { q4kMatvec, q6kMatvec } from "./q4k-matvec.mjs";
 const bf16Buffer=new ArrayBuffer(4),bf16View=new DataView(bf16Buffer);
+const vectorCache=new WeakMap();
 function bf16(h){bf16View.setUint32(0,h<<16,true);return bf16View.getFloat32(0,true);}
 
 function f16(h){const sign=(h&0x8000)?-1:1,e=(h>>>10)&31,m=h&1023;if(e===0)return sign*Math.pow(2,-14)*(m/1024);if(e===31)return m?NaN:sign*Infinity;return sign*Math.pow(2,e-15)*(1+m/1024);}
 function f32(bytes,offset){return new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getFloat32(offset,true);}
 function readVector(t){
   if(!t||!Array.isArray(t.shape)||t.shape.length!==1)throw new Error("expected vector tensor");
-  const n=t.shape[0],b=t.bytes;
-  if(t.dtype==="F32"){if(b.length!==n*4)throw new Error("F32 vector length mismatch");const out=new Float32Array(n);for(let i=0;i<n;i++)out[i]=f32(b,i*4);return out;}
-  if(t.dtype==="F16"||t.dtype==="BF16"){if(b.length!==n*2)throw new Error(t.dtype+" vector length mismatch");const v=new DataView(b.buffer,b.byteOffset,b.byteLength),out=new Float32Array(n);for(let i=0;i<n;i++){const h=v.getUint16(i*2,true);if(t.dtype==="F16")out[i]=f16(h);else out[i]=bf16(h);}return out;}
-  throw new Error("unsupported vector dtype "+t.dtype);
+  const cached=vectorCache.get(t);if(cached)return cached;
+  const n=t.shape[0],b=t.bytes;let out;
+  if(t.dtype==="F32"){if(b.length!==n*4)throw new Error("F32 vector length mismatch");out=new Float32Array(n);for(let i=0;i<n;i++)out[i]=f32(b,i*4);}
+  else if(t.dtype==="F16"||t.dtype==="BF16"){if(b.length!==n*2)throw new Error(t.dtype+" vector length mismatch");const v=new DataView(b.buffer,b.byteOffset,b.byteLength);out=new Float32Array(n);for(let i=0;i<n;i++){const h=v.getUint16(i*2,true);if(t.dtype==="F16")out[i]=f16(h);else out[i]=bf16(h);}}
+  else throw new Error("unsupported vector dtype "+t.dtype);
+  vectorCache.set(t,out);return out;
 }
 function matvec(t,x){
   if(!t||!Array.isArray(t.shape)||t.shape.length!==2)throw new Error("expected matrix tensor");
@@ -26,7 +29,7 @@ function matvec(t,x){
 function decodeQ6KBlock(bytes,offset=0){
   if(!(bytes instanceof Uint8Array)||offset<0||offset+210>bytes.length)throw new RangeError("invalid Q6_K block");
   const ql=bytes.subarray(offset,offset+128),qh=bytes.subarray(offset+128,offset+192),sc=new Int8Array(bytes.buffer,bytes.byteOffset+offset+192,16),v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),d=f16(v.getUint16(offset+208,true)),out=new Float32Array(256);
-  for(let n=0;n<256;n+=128){for(let l=0;l<32;l++){const is=(n>>4)+(l>>4),qhByte=qh[(n>>2)+l],a=ql[(n>>1)+l],b=ql[(n>>1)+l+32];const q1=(a&15)|((qhByte&3)<<4),q2=(b&15)|(((qhByte>>2)&3)<<4),q3=(a>>4)|(((qhByte>>4)&3)<<4),q4=(b>>4)|(((qhByte>>6)&3)<<4);out[n+l]=d*sc[is]* (q1-32);out[n+l+32]=d*sc[is+2]*(q2-32);out[n+l+64]=d*sc[is+4]*(q3-32);out[n+l+96]=d*sc[is+6]*(q4-32);}}
+  for(let n=0;n<256;n+=128){for(let l=0;l<32;l++){const is=(n>>4)+(l>>4),qhByte=qh[(n>>2)+l],a=ql[(n>>1)+l],b=ql[(n>>1)+l+32];const q1=(a&15)|((qhByte&3)<<4),q2=(b&15)|(((qhByte>>2)&3)<<4),q3=(a>>4)|(((qhByte>>4)&3)<<4),q4=(b>>4)|(((qhByte>>6)&3)<<4);out[n+l]=d*sc[is]*(q1-32);out[n+l+32]=d*sc[is+2]*(q2-32);out[n+l+64]=d*sc[is+4]*(q3-32);out[n+l+96]=d*sc[is+6]*(q4-32);}}
   return out;
 }
 function rms(x,w,eps){let s=0;for(let i=0;i<x.length;i++)s+=x[i]*x[i];const k=1/Math.sqrt(s/x.length+eps),o=new Float32Array(x.length);for(let i=0;i<x.length;i++)o[i]=x[i]*k*w[i];return o;}

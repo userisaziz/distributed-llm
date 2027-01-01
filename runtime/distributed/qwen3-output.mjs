@@ -63,15 +63,44 @@ export async function projectVocabulary({bucket,chunks,hidden,hiddenSize,vocabSi
 
 export class Qwen3EmbeddingStore {
   constructor({bucket,descriptor,hiddenSize,vocabSize}){this.bucket=bucket;this.descriptor=descriptor;this.hiddenSize=hiddenSize;this.vocabSize=vocabSize;this.rowBytes=descriptor.dtype==="Q4_K"?(hiddenSize/256)*144:descriptor.dtype==="Q6_K"?(hiddenSize/256)*210:descriptor.dtype==="F32"?hiddenSize*4:hiddenSize*2;}
-  async get(tokenId){
+  findChunk(tokenId){
     if(!Number.isSafeInteger(tokenId)||tokenId<0||tokenId>=this.vocabSize)throw new RangeError("embedding token id out of range");
     const chunk=this.descriptor.chunks.find(c=>tokenId>=c.firstToken&&tokenId<c.firstToken+c.rowCount);
     if(!chunk)throw new Error("embedding manifest has no chunk for token "+tokenId);
-    const offset=(chunk.offset||0)+(tokenId-chunk.firstToken)*this.rowBytes;
+    return chunk;
+  }
+  async get(tokenId){
+    const chunk=this.findChunk(tokenId),offset=(chunk.offset||0)+(tokenId-chunk.firstToken)*this.rowBytes;
     const obj=await this.bucket.get(chunk.objectKey,{range:{offset,length:this.rowBytes}});
     if(!obj)throw new Error("missing embedding tensor chunk "+chunk.objectKey);
     const bytes=new Uint8Array(await obj.arrayBuffer());
     if(bytes.length!==this.rowBytes)throw new Error("embedding row range length mismatch");
     return embeddingRow({bytes,dtype:this.descriptor.dtype,shape:[this.hiddenSize,1],tokenId:0});
+  }
+  async getMany(tokenIds){
+    if(!Array.isArray(tokenIds))throw new TypeError("embedding token ids must be an array");
+    const result=new Array(tokenIds.length),groups=new Map();
+    for(let i=0;i<tokenIds.length;i++){
+      const chunk=this.findChunk(tokenIds[i]);
+      let group=groups.get(chunk);
+      if(!group){group=[];groups.set(chunk,group);}
+      group.push({index:i,tokenId:tokenIds[i]});
+    }
+    // Fetch each touched embedding chunk once per prefill batch, then retain only
+    // the requested decoded rows. This bounds peak memory to one chunk at a time.
+    for(const [chunk,items] of groups){
+      const options=chunk.offset!==undefined?{range:{offset:chunk.offset,length:chunk.byteLength}}:undefined;
+      const obj=await this.bucket.get(chunk.objectKey,options);
+      if(!obj)throw new Error("missing embedding tensor chunk "+chunk.objectKey);
+      const bytes=new Uint8Array(await obj.arrayBuffer());
+      const expected=chunk.byteLength??chunk.rowCount*this.rowBytes;
+      if(bytes.byteLength!==expected)throw new Error("embedding chunk byte length mismatch for "+chunk.objectKey);
+      for(const item of items){
+        const start=(item.tokenId-chunk.firstToken)*this.rowBytes,end=start+this.rowBytes;
+        if(end>bytes.byteLength)throw new Error("embedding row exceeds chunk "+chunk.objectKey);
+        result[item.index]=embeddingRow({bytes:bytes.subarray(start,end),dtype:this.descriptor.dtype,shape:[this.hiddenSize,1],tokenId:0});
+      }
+    }
+    return result;
   }
 }
