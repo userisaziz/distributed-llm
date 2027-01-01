@@ -219,6 +219,7 @@ export class Shard extends DurableObject {
           }
           const piece = this.tokens[best];
           const stop = piece === "<|im_end|>" || piece === "<|endoftext|>";
+          console.log("generated token", { instanceId: this.instanceId, pos, best, piece, stop, region, session });
           if (!stop) {
             seen.add(best); made++;
             c.enqueue(enc.encode(dec.decode(new Uint8Array(Array.from(piece, (ch) => bytes.get(ch) ?? 63)), { stream: true })));
